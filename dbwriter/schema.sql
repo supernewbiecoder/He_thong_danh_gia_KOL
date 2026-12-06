@@ -106,6 +106,11 @@ CREATE TABLE IF NOT EXISTS kol.kol_scores (
     updated_at        timestamptz      NOT NULL DEFAULT now()
 );
 
+-- Module 3 internal: last metrics counted per content (event_id -> counts). Collectors send a
+-- video's likes/views as cumulative snapshots; after a restart only their growth must be added.
+ALTER TABLE kol.kol_scores
+    ADD COLUMN IF NOT EXISTS content_snapshots jsonb NOT NULL DEFAULT '{}'::jsonb;
+
 -- Leaderboards: all-time and trending.
 CREATE INDEX IF NOT EXISTS kol_scores_engagement_idx ON kol.kol_scores (engagement_score DESC);
 CREATE INDEX IF NOT EXISTS kol_scores_window_idx ON kol.kol_scores (window_score DESC);
@@ -123,6 +128,21 @@ CREATE TABLE IF NOT EXISTS kol.keyword_metrics (
 );
 
 CREATE INDEX IF NOT EXISTS keyword_metrics_count_idx ON kol.keyword_metrics (count DESC);
+
+-- Module 3 counts keywords per input partition (events are partitioned by kol_id, so no pod sees
+-- them all). One row per keyword and partition; metrics_writer.py sums them into keyword_metrics.
+CREATE TABLE IF NOT EXISTS kol.keyword_partials (
+    keyword           text             NOT NULL,
+    source_partition  text             NOT NULL,
+    is_hashtag        boolean          NOT NULL DEFAULT false,
+    count             integer          NOT NULL DEFAULT 0,
+    total_count       integer          NOT NULL DEFAULT 0,
+    window_minutes    integer          NOT NULL DEFAULT 15,
+    platforms         jsonb            NOT NULL DEFAULT '{}'::jsonb,
+    unique_kols       integer          NOT NULL DEFAULT 0,
+    updated_at        timestamptz      NOT NULL DEFAULT now(),
+    PRIMARY KEY (keyword, source_partition)
+);
 
 -- One row per KOL per minute, for score-over-time charts. Pruned by metrics_writer.py.
 CREATE TABLE IF NOT EXISTS kol.kol_score_history (

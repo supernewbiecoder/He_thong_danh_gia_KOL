@@ -2,10 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://kol-platform.local/schemas/keyword-metric.schema.json",
   "title": "KeywordMetric",
-  "description": "Trending keyword / hashtag frequency metric published by Module 3 (stream-processor) to kol.metrics.keywords. Message key = keyword.",
+  "description": "PARTIAL keyword / hashtag frequency published by Module 3 (stream-processor) to kol.metrics.keywords, for ONE input partition. Message key = keyword. The real count of a keyword is the sum over source_partition of the latest message of each (metrics-writer stores the sum in kol.keyword_metrics).",
   "type": "object",
   "required": [
     "keyword",
+    "source_partition",
     "is_hashtag",
     "count",
     "total_count",
@@ -18,6 +19,10 @@
     "keyword": {
       "type": "string",
       "description": "Normalized lowercase keyword or hashtag (without leading #)"
+    },
+    "source_partition": {
+      "type": "string",
+      "description": "Input partition the counts come from, as 'topic:partition' (e.g. kol.raw.bluesky:3)"
     },
     "is_hashtag": {
       "type": "boolean",

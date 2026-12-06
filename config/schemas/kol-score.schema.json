@@ -109,6 +109,19 @@
       "type": "string",
       "format": "date-time",
       "description": "UTC timestamp when this score snapshot was emitted"
+    },
+    "content_snapshots": {
+      "type": "object",
+      "description": "Internal to Modules 3 and 4 (stored in kol.kol_scores.content_snapshots): last metrics counted per content, keyed by event_id. Collectors send cumulative counts (a video's likes/views); after a restart Module 3 adds only their growth. Dashboards can ignore it.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "likes": { "type": "integer", "minimum": 0 },
+          "shares": { "type": "integer", "minimum": 0 },
+          "comments": { "type": "integer", "minimum": 0 },
+          "views": { "type": "integer", "minimum": 0 }
+        }
+      }
     }
   }
 }

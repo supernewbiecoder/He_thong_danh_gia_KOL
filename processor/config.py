@@ -40,20 +40,22 @@ class ScoringWeights:
         }
         return mapping.get(event_type, 1.0)
 
-    def calculate_event_score(self, event_type: str, metrics: dict) -> float:
+    def metrics_score(self, metrics: dict) -> float:
+        """Score of the interaction counts alone (likes, comments, shares, views)."""
         likes = max(0, int(metrics.get("likes") or 0))
         comments = max(0, int(metrics.get("comments") or 0))
         shares = max(0, int(metrics.get("shares") or 0))
         views = max(0, int(metrics.get("views") or 0))
-
-        base = self.event_base_weight(event_type)
-        interaction = (
+        return round(
             likes * self.like_metric
             + comments * self.comment_metric
             + shares * self.share_metric
-            + views * self.view_metric
+            + views * self.view_metric,
+            4,
         )
-        return round(base + interaction, 4)
+
+    def calculate_event_score(self, event_type: str, metrics: dict) -> float:
+        return round(self.event_base_weight(event_type) + self.metrics_score(metrics), 4)
 
 
 @dataclass(frozen=True)
@@ -75,8 +77,11 @@ class ProcessorConfig:
     extract_text_keywords: bool
     weights: ScoringWeights
     max_active_kols: int
-    min_keyword_kols: int
+    max_active_keywords: int
     database_url: str
+    metrics_writer_group: str
+    restore_wait_sec: float
+    heartbeat_file: str
 
 
 def parse_config(argv: list[str] | None = None) -> ProcessorConfig:
@@ -173,16 +178,37 @@ def parse_config(argv: list[str] | None = None) -> ProcessorConfig:
         default=int(env("MAX_ACTIVE_KOLS", "50000")),
         help="KOLs kept in RAM; the least recently active are evicted, 0 = unlimited [MAX_ACTIVE_KOLS]",
     )
+    # The "at least N distinct KOLs" rule for trending keywords is applied by metrics-writer
+    # (MIN_KEYWORD_KOLS), on the sum of all partitions: no single pod sees every KOL.
     p.add_argument(
-        "--min-keyword-kols",
+        "--max-active-keywords",
         type=int,
-        default=int(env("MIN_KEYWORD_KOLS", "2")),
-        help="Distinct KOLs needed in the window before a keyword is published [MIN_KEYWORD_KOLS]",
+        default=int(env("MAX_ACTIVE_KEYWORDS", "200000")),
+        help="Keyword records kept in RAM; never-published ones are dropped first, 0 = unlimited "
+             "[MAX_ACTIVE_KEYWORDS]",
     )
     p.add_argument(
         "--database-url",
         default=env("DATABASE_URL", ""),
         help="PostgreSQL URL to restore KOL totals from kol.kol_scores, empty = off [DATABASE_URL]",
+    )
+    p.add_argument(
+        "--metrics-writer-group",
+        default=env("METRICS_WRITER_GROUP", "postgres-metrics-writer"),
+        help="Consumer group of metrics-writer, whose progress is awaited before restoring "
+             "[METRICS_WRITER_GROUP]",
+    )
+    p.add_argument(
+        "--restore-wait",
+        type=float,
+        default=float(env("RESTORE_WAIT_SEC", "30")),
+        help="Max seconds to wait for metrics-writer before restoring after an assignment, "
+             "0 = do not wait [RESTORE_WAIT_SEC]",
+    )
+    p.add_argument(
+        "--heartbeat-file",
+        default=env("HEARTBEAT_FILE", "/tmp/processor-heartbeat"),
+        help="File touched on every loop, for the liveness probe; empty = off [HEARTBEAT_FILE]",
     )
 
     args = p.parse_args(argv)
@@ -220,6 +246,9 @@ def parse_config(argv: list[str] | None = None) -> ProcessorConfig:
         extract_text_keywords=not args.no_text_keywords,
         weights=weights,
         max_active_kols=max(0, args.max_active_kols),
-        min_keyword_kols=max(1, args.min_keyword_kols),
+        max_active_keywords=max(0, args.max_active_keywords),
         database_url=args.database_url,
+        metrics_writer_group=args.metrics_writer_group,
+        restore_wait_sec=max(0.0, args.restore_wait),
+        heartbeat_file=args.heartbeat_file,
     )

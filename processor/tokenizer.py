@@ -137,7 +137,8 @@ def extract_keywords_and_hashtags(
     if not isinstance(text, str) or not text.strip():
         return list(results.items())[:max_keywords_per_event]
 
-    # 2. Inline #hashtags in text
+    # 2. Inline #hashtags in text. URLs go first: "https://x.com/page#anchor" is not a hashtag.
+    text = URL_RE.sub(" ", text)
     for match in HASHTAG_IN_TEXT_RE.finditer(text):
         tag = normalize_tag(match.group(1))
         if len(tag) >= 2 and not tag.isdigit():
@@ -146,9 +147,8 @@ def extract_keywords_and_hashtags(
     if not extract_from_text:
         return list(results.items())[:max_keywords_per_event]
 
-    # 3. Clean URLs, @mentions, and #hashtags before extracting plain words
-    cleaned_text = URL_RE.sub(" ", text)
-    cleaned_text = MENTION_RE.sub(" ", cleaned_text)
+    # 3. Clean @mentions and #hashtags (URLs are already gone) before extracting plain words
+    cleaned_text = MENTION_RE.sub(" ", text)
     cleaned_text = HASHTAG_IN_TEXT_RE.sub(" ", cleaned_text)
 
     if is_vietnamese(event, cleaned_text):

@@ -1,0 +1,38 @@
+# OPTIONAL: scale Module 3 (stream-processor) on Kafka consumer lag instead of CPU.
+#
+# CPU says little about a stream processor: a pod waiting on Kafka or PostgreSQL uses no CPU while
+# events pile up. Lag (events not processed yet) is what matters.
+#
+# 1. Install KEDA:   kubectl apply --server-side -f https://github.com/kedacore/keda/releases/download/v2.16.0/keda-2.16.0.yaml
+# 2. Remove the CPU HPA (KEDA creates its own):  kubectl -n kol-system delete hpa stream-processor
+#    (and drop the HorizontalPodAutoscaler from k8s/base/processor/deployment.yaml, or the next
+#    deploy brings it back and the two fight over the replica count)
+# 3. kubectl apply -f k8s/addons/keda/scaledobject-stream-processor.yaml
+#
+# Every scale event is a consumer group rebalance (cooperative, so only moved partitions pause),
+# hence the long cooldown. More than 9 replicas would sit idle: 6 + 3 input partitions.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: stream-processor-lag
+  namespace: kol-system
+spec:
+  scaleTargetRef:
+    name: stream-processor
+  minReplicaCount: 1
+  maxReplicaCount: 9
+  pollingInterval: 15
+  cooldownPeriod: 300
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  triggers:
+    # No `topic`: KEDA sums the lag of every topic the group consumes (kol.raw.bluesky + youtube).
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka.kol-system.svc.cluster.local:9092
+        consumerGroup: stream-processor
+        lagThreshold: "5000"
+        offsetResetPolicy: earliest

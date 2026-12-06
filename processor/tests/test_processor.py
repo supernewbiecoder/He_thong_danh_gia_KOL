@@ -195,15 +195,143 @@ class TestStreamProcessor(unittest.TestCase):
         self.assertEqual(record.total_events, 2)
         self.assertAlmostEqual(record.total_score, 2 * saved["youtube:k0"]["engagement_score"])
 
-    def test_keyword_needs_minimum_distinct_kols(self) -> None:
-        state = StreamState(min_keyword_kols=2)
-        state.process_event(sample_event(event_id="a", kol_id="youtube:k1", hashtags=["solo"], text="x"), 1000.0)
+    def test_keywords_are_partial_counts_per_source_partition(self) -> None:
+        state = StreamState()
+        state.process_event(sample_event(event_id="a", kol_id="youtube:k1", hashtags=["solo"], text="x"),
+                            1000.0, source="kol.raw.youtube:0")
+        state.process_event(sample_event(event_id="b", kol_id="youtube:k2", hashtags=["solo"], text="x"),
+                            1000.0, source="kol.raw.youtube:1")
         _, keywords = state.collect_dirty_outputs(now_ts=1001.0)
-        self.assertNotIn("solo", [kw for kw, _ in keywords])
+        partials = {p["source_partition"]: p for kw, p in keywords if kw == "solo"}
+        self.assertEqual(set(partials), {"kol.raw.youtube:0", "kol.raw.youtube:1"})
+        self.assertEqual([p["count"] for p in partials.values()], [1, 1])
+        self.assertEqual([p["unique_kols"] for p in partials.values()], [1, 1])
 
-        state.process_event(sample_event(event_id="b", kol_id="youtube:k2", hashtags=["solo"], text="x"), 1002.0)
-        _, keywords = state.collect_dirty_outputs(now_ts=1003.0)
-        self.assertIn("solo", [kw for kw, _ in keywords])
+    def test_decayed_keyword_is_published_down_to_zero(self) -> None:
+        """A keyword already in PostgreSQL must reach 0 there, even when others crowd the top list."""
+        state = StreamState(window_minutes=1)
+        state.process_event(sample_event(event_id="old", hashtags=["old"], text="x"), 1000.0)
+        state.collect_dirty_outputs(now_ts=1000.0, top_keywords_limit=1)
+
+        later = 1000.0 + 120
+        for n in range(5):
+            ev = sample_event(event_id=f"n{n}", kol_id=f"youtube:x{n}", hashtags=[f"new{n}"], text="x")
+            ev["ingested_at"] = ev["created_at"] = "2026-11-12T10:00:00Z"
+            state.process_event(ev, later)  # ingested_at clamps to now: inside the window
+        _, keywords = state.collect_dirty_outputs(now_ts=later, top_keywords_limit=1)
+        published = dict(keywords)
+        self.assertIn("old", published)
+        self.assertEqual(published["old"]["count"], 0)
+        self.assertEqual(len(keywords), 2)  # "old" going to 0 + one new keyword (the limit)
+
+        state.collect_dirty_outputs(now_ts=later + 1, top_keywords_limit=1)
+        self.assertNotIn("old", state.keywords.get("", {}))
+
+    def test_likes_and_reposts_do_not_count_keywords_of_the_target_post(self) -> None:
+        state = StreamState()
+        for i, event_type in enumerate(("like", "repost", "follow")):
+            state.process_event(sample_event(event_id=f"i{i}", event_type=event_type, hashtags=["viral"],
+                                             text="bài viết viral #viral"), 1000.0)
+        _, keywords = state.collect_dirty_outputs(now_ts=1001.0)
+        self.assertEqual(keywords, [])
+        self.assertEqual(state.kols["youtube:kol-101"].total_events, 3)  # still scored for the KOL
+
+    def test_url_anchor_is_not_a_hashtag(self) -> None:
+        pairs = dict(extract_keywords_and_hashtags({"text": "xem https://example.com/page#anchor #thật"}))
+        self.assertNotIn("anchor", pairs)
+        self.assertTrue(pairs.get("thật"))
+
+    def test_revoked_partition_is_forgotten_and_its_keywords_zeroed(self) -> None:
+        state = StreamState()
+        src = "kol.raw.youtube:2"
+        state.process_event(sample_event(event_id="a", kol_id="youtube:k1", hashtags=["moved"]), 1000.0, source=src)
+        state.process_event(sample_event(event_id="b", kol_id="youtube:k9", hashtags=["stay"]), 1000.0,
+                            source="kol.raw.youtube:0")
+        state.collect_dirty_outputs(now_ts=1001.0)
+
+        zeroed = dict(state.drop_sources({src}))
+        self.assertNotIn("youtube:k1", state.kols)
+        self.assertIn("youtube:k9", state.kols)
+        self.assertEqual(zeroed["moved"]["count"], 0)
+        self.assertEqual(zeroed["moved"]["unique_kols"], 0)
+        self.assertEqual(zeroed["moved"]["source_partition"], src)
+        self.assertNotIn("stay", zeroed)
+        self.assertNotIn(src, state.keywords)
+
+        # When the partition comes back, the KOL is restored from PostgreSQL, not from stale RAM.
+        self.assertTrue(state.seed_kol("youtube:k1", {"platform": "youtube", "total_events": 7}))
+
+    def test_snapshot_metrics_add_only_their_growth(self) -> None:
+        """A video re-read with the same event_id adds what grew, not the whole snapshot again."""
+        state = StreamState(weights=ScoringWeights(post_event=5.0, like_metric=1.0, view_metric=0.01))
+        video = sample_event(event_id="v1", event_type="post", likes=100, comments=0, shares=0, views=1000)
+        self.assertTrue(state.process_event(video, 1000.0))
+        record = state.kols["youtube:kol-101"]
+        self.assertEqual(record.total_likes, 100)
+        self.assertAlmostEqual(record.total_score, 5 + 100 + 10)
+
+        self.assertFalse(state.process_event(dict(video), 1001.0))  # same counts: nothing new
+        grown = sample_event(event_id="v1", event_type="post", likes=150, comments=0, shares=0, views=3000)
+        self.assertTrue(state.process_event(grown, 1002.0))
+        self.assertEqual(record.total_likes, 150)
+        self.assertEqual(record.total_views, 3000)
+        self.assertEqual(record.total_events, 1)  # still one video
+        self.assertAlmostEqual(record.total_score, 5 + 150 + 30)
+
+        # An unlike lowers the count; winning the like back must not be counted twice.
+        state.process_event(sample_event(event_id="v1", event_type="post", likes=140, comments=0,
+                                         shares=0, views=3000), 1003.0)
+        state.process_event(sample_event(event_id="v1", event_type="post", likes=150, comments=0,
+                                         shares=0, views=3000), 1004.0)
+        self.assertEqual(record.total_likes, 150)
+
+    def test_snapshots_survive_a_restart_through_the_saved_payload(self) -> None:
+        state = StreamState()
+        state.process_event(sample_event(event_id="v1", likes=100, comments=0, shares=0, views=0), 1000.0)
+        (_, saved), = state.collect_dirty_outputs(now_ts=1001.0)[0]
+        self.assertEqual(saved["content_snapshots"]["v1"]["likes"], 100)
+
+        restarted = StreamState()  # dedup cache is empty, like after a crash
+        restarted.seed_kol("youtube:kol-101", saved)
+        resent = sample_event(event_id="v1", likes=100, comments=0, shares=0, views=0)
+        self.assertFalse(restarted.process_event(resent, 2000.0))
+        self.assertEqual(restarted.kols["youtube:kol-101"].total_likes, 100)
+        grown = sample_event(event_id="v1", likes=120, comments=0, shares=0, views=0)
+        self.assertTrue(restarted.process_event(grown, 2001.0))
+        self.assertEqual(restarted.kols["youtube:kol-101"].total_likes, 120)
+
+    def test_eviction_prefers_empty_windows_and_waits_for_the_writer(self) -> None:
+        state = StreamState(window_minutes=1, max_active_kols=1, evict_min_age_seconds=60)
+        old = sample_event(event_id="o", kol_id="youtube:old")
+        old["ingested_at"] = "2020-01-01T00:00:00Z"  # outside the window: empty window
+        state.process_event(old, 1000.0)
+        state.process_event(sample_event(event_id="n", kol_id="youtube:live"), 1000.0)  # live window
+        state.collect_dirty_outputs(now_ts=1000.0)
+
+        self.assertEqual(state.evict_inactive(now_ts=1030.0), 0)  # published 30 s ago: too recent
+        self.assertEqual(state.evict_inactive(now_ts=1100.0), 1)
+        self.assertNotIn("youtube:old", state.kols)
+        self.assertIn("youtube:live", state.kols)
+
+    def test_keyword_limit_drops_unpublished_keywords_first(self) -> None:
+        state = StreamState(max_active_keywords=2)
+        state.process_event(sample_event(event_id="a", hashtags=["kept"], text="x"), 1000.0)
+        state.collect_dirty_outputs(now_ts=1000.0)  # "kept" is published
+        for i in range(3):
+            state.process_event(sample_event(event_id=f"b{i}", hashtags=[f"tag{i}"], text="x"), 1001.0)
+        self.assertEqual(state.trim_keywords(), 2)
+        self.assertEqual(state.keyword_count(), 2)
+        self.assertIn("kept", state.keywords[""])
+
+    def test_last_event_at_never_moves_backwards(self) -> None:
+        state = StreamState()
+        new = sample_event(event_id="new")
+        new["created_at"] = "2026-11-12T12:00:00Z"
+        old = sample_event(event_id="old")
+        old["created_at"] = "2026-11-12T09:00:00Z"
+        state.process_event(new, 1000.0)
+        state.process_event(old, 1001.0)
+        self.assertEqual(state.kols["youtube:kol-101"].last_event_at, "2026-11-12T12:00:00Z")
 
 
 if __name__ == "__main__":

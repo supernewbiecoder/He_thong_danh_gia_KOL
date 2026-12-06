@@ -13,7 +13,7 @@ from typing import Any
 
 LOAD_SQL = """
 SELECT kol_id, platform, handle, followers, total_events, event_breakdown, metrics_total,
-       engagement_score, top_hashtags, last_event_at::text AS last_event_at
+       engagement_score, top_hashtags, last_event_at::text AS last_event_at, content_snapshots
 FROM kol.kol_scores
 WHERE kol_id = ANY(%s)
 """
@@ -34,8 +34,10 @@ class ScoreStore:
             from psycopg.rows import dict_row
 
             if self._conn is None or self._conn.closed:
+                # statement_timeout: a slow PostgreSQL must not stall the consume loop for long.
                 self._conn = psycopg.connect(self.dsn, autocommit=True, connect_timeout=5,
-                                             row_factory=dict_row)
+                                             row_factory=dict_row,
+                                             options="-c statement_timeout=5000")
             rows = self._conn.execute(LOAD_SQL, (kol_ids,)).fetchall()
         except Exception as exc:  # noqa: BLE001 - restore is best effort, never stop the stream
             print(f"[processor] cannot restore KOL totals from PostgreSQL ({exc}); "
