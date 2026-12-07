@@ -18,13 +18,13 @@ class DashboardRepository:
                    COALESCE(SUM(engagement_score), 0) AS engagement_score,
                    COALESCE(SUM(window_events), 0) AS window_events,
                    COALESCE(SUM(velocity_per_min), 0) AS velocity_per_min
-            FROM kol.kol_scores WHERE (%s IS NULL OR platform = %s)
+            FROM kol.kol_scores WHERE (%s::text IS NULL OR platform = %s::text)
             """, (platform, platform),
         ).fetchone()
         platforms = self.connection.execute(
             """
             SELECT platform, COUNT(*) AS kols, COALESCE(SUM(total_events), 0) AS events
-            FROM kol.kol_scores WHERE (%s IS NULL OR platform = %s)
+            FROM kol.kol_scores WHERE (%s::text IS NULL OR platform = %s::text)
             GROUP BY platform ORDER BY platform
             """, (platform, platform),
         ).fetchall()
@@ -40,16 +40,16 @@ class DashboardRepository:
                    event_breakdown, metrics_total, metrics_window, engagement_score, window_score,
                    velocity_per_min, top_hashtags, last_event_at, updated_at
             FROM kol.kol_scores
-            WHERE (%s IS NULL OR platform = %s)
-              AND (%s = '' OR kol_id ILIKE %s OR COALESCE(handle, '') ILIKE %s)
+            WHERE (%s::text IS NULL OR platform = %s::text)
+              AND (%s::text = '' OR kol_id ILIKE %s OR COALESCE(handle, '') ILIKE %s)
             ORDER BY {order} DESC NULLS LAST, kol_id LIMIT %s OFFSET %s
             """, (platform, platform, search.strip(), pattern, pattern, limit, offset),
         ).fetchall()
         total = self.connection.execute(
             """
             SELECT COUNT(*) AS total FROM kol.kol_scores
-            WHERE (%s IS NULL OR platform = %s)
-              AND (%s = '' OR kol_id ILIKE %s OR COALESCE(handle, '') ILIKE %s)
+            WHERE (%s::text IS NULL OR platform = %s::text)
+              AND (%s::text = '' OR kol_id ILIKE %s OR COALESCE(handle, '') ILIKE %s)
             """, (platform, platform, search.strip(), pattern, pattern),
         ).fetchone()["total"]
         return rows, int(total)
@@ -75,7 +75,7 @@ class DashboardRepository:
             """
             SELECT keyword, is_hashtag, count, total_count, window_minutes, velocity_per_min,
                    platforms, unique_kols, updated_at FROM kol.keyword_metrics
-            WHERE (%s = '' OR keyword ILIKE %s) ORDER BY count DESC, keyword LIMIT %s
+            WHERE (%s::text = '' OR keyword ILIKE %s) ORDER BY count DESC, keyword LIMIT %s
             """, (search.strip(), pattern, limit),
         ).fetchall()
 
