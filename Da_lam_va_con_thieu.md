@@ -74,8 +74,9 @@ Tóm gọn: **project là hệ thống chấm điểm KOL theo thời gian thự
   - **Từ khóa đúng khi chạy nhiều pod:** đếm theo từng partition, `metrics-writer` cộng lại (bảng `kol.keyword_partials`).
   - **Rebalance kiểu `cooperative-sticky`:** chỉ partition đổi chủ mới mất cửa sổ 15 phút.
   - **Metrics YouTube là ảnh chụp lũy kế:** chỉ cộng phần tăng, kể cả sau khi khởi động lại.
+  - **Từ khóa sạch hơn:** không còn nhận nhầm tiếng Bồ Đào Nha, Tây Ban Nha, Pháp là tiếng Việt (trước đây "eu não", "são os" lọt vào); stopword theo ngôn ngữ (Anh, Đức, Tây Ban Nha, Bồ Đào Nha, Pháp, Hà Lan), lọc mảnh link `youtu`, `bsky`.
   - Like/repost không còn đếm từ khóa của bài gốc; từ khóa nguội về 0 trong PostgreSQL; giới hạn RAM cho từ khóa; liveness probe; KEDA (tùy chọn).
-- Chạy 2 pod, HPA tự scale từ 1 đến 6 pod. Có 19 unit test và kiểm thử đầu-cuối trên máy (`scripts/test-module-3-local.sh`).
+- Chạy 2 pod, HPA tự scale từ 1 đến 6 pod. Có 21 unit test và kiểm thử đầu-cuối trên máy (`scripts/test-module-3-local.sh`).
 - **Lần deploy đầu sau bản 07/12:** scale `stream-processor` về 0 rồi mới apply (không trộn pod kiểu rebalance cũ và mới), build lại cả `kol-stream-processor` và `kol-dbwriter`.
 
 ### Module 4: lưu trữ
@@ -98,7 +99,8 @@ Tóm gọn: **project là hệ thống chấm điểm KOL theo thời gian thự
 | Khởi động lại Module 3 | 3.645 KOL được khôi phục điểm từ PostgreSQL | 13/11 |
 | HPA Module 3 | Đọc được CPU (32% trên ngưỡng 70%) | 13/11 |
 | Unit test Module 2 / Module 3 | 8/8 và 10/10 qua | 13/11 |
-| Unit test Module 3 | 19/19 qua | 07/12 |
+| Unit test Module 3 | 21/21 qua | 07/12 |
+| Bộ tách từ khóa trên 10.000 bài Bluesky thật | Bài bị nhận nhầm là tiếng Việt giảm từ khoảng 650 xuống 0; top 40 từ khóa không còn từ chức năng (why, too, him, ich, que…) | 07/12 |
 | Kiểm thử đầu-cuối Module 3 trên Docker (`test-module-3-local.sh`) | 30 KOL trên 9 partition: tổng từ khóa đúng với 2 pod; scale 2 → 3 pod chỉ 3 partition bị chuyển, không đếm trùng; kill -9 một pod: không mất, không trùng; video gửi lại sau khi kill mọi pod: chỉ cộng phần tăng | 07/12 |
 | Docker Compose: tắt broker khi có tải (bản cũ) | 149.999 message, 0 lỗi | 05/11 |
 

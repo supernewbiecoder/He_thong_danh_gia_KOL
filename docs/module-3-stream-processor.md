@@ -27,7 +27,7 @@ flowchart LR
     subgraph M3["Module 3 - Stream Processor (group: stream-processor)"]
         direction TB
         DEDUP["1. Validate Schema & Lọc trùng\n(LRU Cache 200.000 event_id)"]
-        TOKEN["2. Tách Hashtag / Tags / Keyword\n(Lọc stopwords Việt & Anh)"]
+        TOKEN["2. Tách Hashtag / Tags / Keyword\n(Lọc stopwords theo ngôn ngữ)"]
         WINDOW["3. In-Memory State\n(Lũy kế + Cửa sổ trượt 15 phút)"]
         FLUSH["4. Flush mỗi 5s & Commit Offset\n(At-Least-Once)"]
         DEDUP --> TOKEN --> WINDOW --> FLUSH
@@ -198,7 +198,7 @@ Trong đó điểm gốc theo loại sự kiện ($w_{\text{event}}$):
 0. Chỉ tách từ khóa cho event có nội dung do người viết: `post`, `reply`, `comment`. Like/repost của Bluesky mang theo nội dung bài gốc, nếu đếm thì một bài 1.000 like sẽ bị đếm từ khóa 1.000 lần.
 1. Lấy toàn bộ thẻ từ `hashtags`, `tags` (YouTube) và `facets` kiểu `tag` (Bluesky Jetstream) $\rightarrow$ đánh dấu `is_hashtag = True`.
 2. Xóa URL rồi quét các thẻ `#tag` nằm trong nội dung `text` $\rightarrow$ đánh dấu `is_hashtag = True` (nhờ xóa URL trước, `https://x.com/page#anchor` không bị nhận nhầm thành hashtag).
-3. Xóa URL (`http/https`), xóa `@mention`, tách các từ có độ dài $\ge 3$ ký tự và lọc qua bộ **Stopwords tiếng Việt (có dấu & không dấu) và tiếng Anh** (`processor/tokenizer.py`) $\rightarrow$ đánh dấu `is_hashtag = False`.
+3. Xóa URL (`http/https`), xóa `@mention`, tách các từ có độ dài $\ge 3$ ký tự và lọc qua bộ **stopwords theo ngôn ngữ của bài** (`processor/tokenizer.py`): tiếng Việt (có dấu và không dấu) và tiếng Anh luôn được lọc; bài có `lang` là `de`, `es`, `pt`, `fr`, `nl` lọc thêm stopword của ngôn ngữ đó; bài không có `lang` lọc theo tất cả. Tách riêng từng ngôn ngữ vì một từ có thể là stopword ở ngôn ngữ này nhưng có nghĩa ở ngôn ngữ khác ("die" trong tiếng Đức và tiếng Anh). Mảnh của link trần như `youtu.be`, `bsky.app` cũng bị bỏ $\rightarrow$ đánh dấu `is_hashtag = False`.
 
 ### 4.5. Độ bền dữ liệu: Exactly-Once, Deduplication & Rebalance-safe
 - **Tắt auto-commit (`enable.auto.commit = False`)**: offset được commit **trong cùng Kafka transaction** với kết quả `kol.metrics.*` (xem 4.8).
@@ -214,7 +214,7 @@ Trong đó điểm gốc theo loại sự kiện ($w_{\text{event}}$):
 - **Cửa sổ 15 phút theo thời điểm thu thập (`ingested_at`):** event cũ (đọc lại sau khi khởi động lại, hoặc tồn đọng) vẫn cộng vào điểm lũy kế nhưng không cộng vào `window_score`.
 - **Giới hạn RAM (`MAX_ACTIVE_KOLS`, mặc định 50.000):** firehose Bluesky thấy hàng triệu tài khoản. Khi vượt giới hạn, KOL lâu không hoạt động nhất (đã được publish) bị xóa khỏi RAM.
 - **Khôi phục trạng thái từ PostgreSQL (`DATABASE_URL`):** gặp KOL chưa có trong RAM (sau restart, rebalance hoặc bị xóa) thì đọc điểm lũy kế từ `kol.kol_scores`, mỗi batch một truy vấn. PostgreSQL tạm mất kết nối thì processor vẫn chạy, chỉ không khôi phục (thử lại sau 30 giây).
-- **Từ khóa tiếng Việt theo cụm hai âm tiết:** văn bản tiếng Việt (`lang = vi` hoặc có dấu tiếng Việt) được tách thành cụm như "sản phẩm", "làn da" thay vì từng âm tiết; từ tiếng Anh từ 4 chữ cái trở lên (iphone, review) vẫn giữ nguyên.
+- **Từ khóa tiếng Việt theo cụm hai âm tiết:** văn bản tiếng Việt (`lang = vi`, hoặc có chữ chỉ tiếng Việt mới có như ơ, ư, đ, ạ, ả, ễ; các chữ dùng chung với tiếng Bồ Đào Nha, Pháp, Romania như ã, é, ă không tính, nên "não", "são" không bị coi là tiếng Việt) được tách thành cụm như "sản phẩm", "làn da" thay vì từng âm tiết; từ tiếng Anh từ 4 chữ cái trở lên (iphone, review) vẫn giữ nguyên.
 - **Từ khóa cần ít nhất `MIN_KEYWORD_KOLS` KOL (mặc định 2)** trong cửa sổ mới được tính là thịnh hành, để loại từ của một tài khoản spam. (Từ 07/12 ngưỡng này do `metrics-writer` áp dụng, xem 4.7.)
 - **Kết quả đã được lưu vào PostgreSQL** bởi `dbwriter/metrics_writer.py` (bảng `kol.kol_scores`, `kol.keyword_metrics`, `kol.kol_score_history`), và Grafana có dashboard "KOL Leaderboard" đọc từ đó.
 

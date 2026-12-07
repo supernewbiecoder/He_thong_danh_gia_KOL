@@ -20,6 +20,7 @@ def sample_event(
     views: int = 100,
     hashtags: list[str] | None = None,
     text: str = "Review sản phẩm kem dưỡng rất tốt #Skincare #Beauty2026",
+    lang: str | None = "vi",
 ) -> dict:
     return {
         "event_id": event_id,
@@ -42,7 +43,7 @@ def sample_event(
             "comments": comments,
             "views": views,
         },
-        "lang": "vi",
+        "lang": lang,
         "created_at": "2026-11-12T10:00:00.000Z",
         "ingested_at": "2026-11-12T10:00:01.000Z",
         "source": {"collector": "unit-test", "version": "1.0"},
@@ -93,6 +94,49 @@ class TestStreamProcessor(unittest.TestCase):
         self.assertFalse(pairs["sản phẩm"])
         self.assertNotIn("sản", pairs)
         self.assertNotIn("rất tốt", pairs)  # "rất" is a stopword
+
+    def test_portuguese_is_not_mistaken_for_vietnamese(self) -> None:
+        # "ã" also exists in Portuguese: "eu não", "são os" were counted as Vietnamese phrases.
+        for lang in ("pt", None):
+            ev = sample_event(text="Eu não sei por que são os melhores jogadores da liga", lang=lang)
+            pairs = dict(extract_keywords_and_hashtags(ev))
+            self.assertNotIn("eu não", pairs)
+            self.assertNotIn("são os", pairs)
+            self.assertNotIn("não", pairs)  # Portuguese stopword
+            self.assertIn("jogadores", pairs)
+        # Romanian "ă" is not Vietnamese either.
+        pairs = dict(extract_keywords_and_hashtags(
+            sample_event(text="Now playing: Fanfare Ciocărlia - Asfalt Tango", lang="en")))
+        self.assertIn("ciocărlia", pairs)
+        self.assertNotIn("fanfare ciocărlia", pairs)
+        # Vietnamese without a lang tag (or with the app's "en") is still recognised.
+        ev = sample_event(text="Đánh giá chi tiết sản phẩm mới", lang="en")
+        pairs = dict(extract_keywords_and_hashtags(ev))
+        self.assertIn("sản phẩm", pairs)
+        self.assertIn("chi tiết", pairs)
+
+    def test_function_words_of_common_languages_are_not_keywords(self) -> None:
+        cases = {
+            "en": ("Why did him and those people get too little right because of Coventry", "coventry"),
+            "de": ("Ich habe das mit der Bundesliga auf den Punkt gebracht", "bundesliga"),
+            "es": ("Que partido para los aficionados del Barcelona", "barcelona"),
+        }
+        for lang, (text, keyword) in cases.items():
+            pairs = dict(extract_keywords_and_hashtags(sample_event(text=text, lang=lang)))
+            self.assertIn(keyword, pairs, lang)
+            for noise in ("why", "him", "those", "too", "little", "right", "because",
+                          "ich", "das", "mit", "der", "auf", "den", "que", "para", "los", "del"):
+                self.assertNotIn(noise, pairs, f"{lang}: {noise}")
+        # "die" is a German article but an English word: only German texts drop it.
+        self.assertNotIn("die", dict(extract_keywords_and_hashtags(
+            sample_event(text="Die Mannschaft spielt heute", lang="de"))))
+        self.assertIn("die", dict(extract_keywords_and_hashtags(
+            sample_event(text="Plants die without water", lang="en"))))
+        # Pieces of bare links are not topics.
+        pairs = dict(extract_keywords_and_hashtags(
+            sample_event(text="watch youtu.be/abc and bsky.app/profile/someone", lang="en")))
+        for noise in ("youtu", "bsky", "app", "profile"):
+            self.assertNotIn(noise, pairs)
 
     def test_deduplication_skips_duplicate_event_ids(self) -> None:
         state = StreamState(window_minutes=15, dedup_cache_size=100)
