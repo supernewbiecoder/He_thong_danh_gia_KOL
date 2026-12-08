@@ -163,7 +163,8 @@ kubectl -n kol-system exec "$PRIMARY" -c postgres -- psql -U postgres -d kol -c 
 | `kol.social_events` | Mọi event gốc (34 cột) |
 | `kol.kol_scores` | Điểm mới nhất của từng KOL |
 | `kol.kol_score_history` | Điểm theo từng phút, giữ 7 ngày |
-| `kol.keyword_metrics` | Từ khóa và hashtag, số lần trong 15 phút |
+| `kol.keyword_metrics` | Từ khóa và hashtag, số lần trong 15 phút (tổng của mọi partition) |
+| `kol.keyword_partials` | Số đếm từ khóa của từng partition đầu vào, nguồn để cộng ra `keyword_metrics` |
 
 ### Log và trạng thái
 ```bash
@@ -198,8 +199,16 @@ Sau khi sửa, chạy lại `./scripts/k8s-deploy.sh`; các pod liên quan tự 
 |---|---|---|
 | `WINDOW_MINUTES` | 15 | Độ dài cửa sổ "đang nổi" |
 | `MAX_ACTIVE_KOLS` | 50000 | Số KOL giữ trong RAM mỗi pod; KOL lâu không hoạt động được lưu ở PostgreSQL rồi xóa khỏi RAM |
-| `MIN_KEYWORD_KOLS` | 2 | Từ khóa phải do ít nhất từng ấy KOL nhắc tới mới được tính là thịnh hành |
+| `MAX_ACTIVE_KEYWORDS` | 200000 | Số từ khóa giữ trong RAM mỗi pod; từ khóa chưa từng publish bị bỏ trước |
+| `RESTORE_WAIT_SEC` | 30 | Chờ tối đa từng ấy giây cho `metrics-writer` ghi xong trước khi khôi phục KOL từ PostgreSQL |
+| `METRICS_WRITER_GROUP` | postgres-metrics-writer | Consumer group của `metrics-writer` (để biết nó đã ghi tới đâu) |
 | `WEIGHT_*` | xem công thức | Trọng số tính điểm, ví dụ `WEIGHT_SHARE_METRIC`; thêm vào phần `env` |
+
+### Lưu kết quả (metrics-writer): `k8s/base/dbwriter/metrics-writer.yaml`
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `MIN_KEYWORD_KOLS` | 2 | Từ khóa phải do ít nhất từng ấy KOL nhắc tới (cộng mọi partition) mới vào `kol.keyword_metrics` |
+| `HISTORY_RETENTION_DAYS` | 7 | Số ngày giữ `kol.kol_score_history` |
 
 ---
 

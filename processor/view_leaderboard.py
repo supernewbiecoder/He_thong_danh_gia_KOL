@@ -44,7 +44,8 @@ def main() -> None:
     consumer.subscribe([args.scores_topic, args.keywords_topic])
 
     kols: dict[str, dict] = {}
-    keywords: dict[str, dict] = {}
+    # Keyword messages are partial counts, one per input partition: keep the latest of each.
+    partials: dict[tuple[str, str], dict] = {}
 
     deadline = time.monotonic() + args.wait
     try:
@@ -62,9 +63,21 @@ def main() -> None:
                 if msg.topic() == args.scores_topic and "kol_id" in data:
                     kols[data["kol_id"]] = data
                 elif msg.topic() == args.keywords_topic and "keyword" in data:
-                    keywords[data["keyword"]] = data
+                    partials[(data["keyword"], str(data.get("source_partition") or ""))] = data
     finally:
         consumer.close()
+
+    keywords: dict[str, dict] = {}
+    for part in partials.values():
+        total = keywords.setdefault(part["keyword"], {
+            "keyword": part["keyword"], "is_hashtag": False, "count": 0, "total_count": 0,
+            "unique_kols": 0, "platforms": {"bluesky": 0, "youtube": 0},
+        })
+        total["is_hashtag"] = total["is_hashtag"] or bool(part.get("is_hashtag"))
+        for field in ("count", "total_count", "unique_kols"):
+            total[field] += int(part.get(field) or 0)
+        for platform, value in (part.get("platforms") or {}).items():
+            total["platforms"][platform] = total["platforms"].get(platform, 0) + int(value or 0)
 
     top_kols = sorted(kols.values(), key=lambda x: x.get("engagement_score", 0), reverse=True)[: args.top]
     top_kws = sorted(keywords.values(), key=lambda x: (x.get("count", 0), x.get("total_count", 0)), reverse=True)[

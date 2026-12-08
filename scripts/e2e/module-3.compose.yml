@@ -1,0 +1,109 @@
+# Throwaway environment for the Module 3 end-to-end test (scripts/test-module-3-local.sh).
+#
+# Separate Compose project (kol-m3-e2e), one Kafka broker, its own volumes and no host port except
+# Kafka on 127.0.0.1:29092: it never touches the real cluster or the shared PostgreSQL.
+name: kol-m3-e2e
+
+services:
+  kafka:
+    image: kol-kafka:${KAFKA_VERSION:-3.9.0}
+    hostname: kafka
+    ports:
+      - "127.0.0.1:29092:29092"
+    environment:
+      CLUSTER_ID: M3E2ETestClusterId0001A
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:19093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LISTENERS: INTERNAL://:19092,CONTROLLER://:19093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://127.0.0.1:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # A joining consumer gets its partitions without the default 3 s wait.
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    healthcheck:
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19092 > /dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 20s
+      retries: 30
+      start_period: 20s
+
+  # Same partition counts as config/topics.conf, replication factor 1 (one broker).
+  kafka-init:
+    image: kol-kafka:${KAFKA_VERSION:-3.9.0}
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        set -e
+        export KAFKA_HEAP_OPTS=-Xmx256m
+        for spec in kol.raw.bluesky:6 kol.raw.youtube:3 kol.metrics.kol-scores:3 kol.metrics.keywords:3 kol.dlq:3; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists \
+            --topic "$${spec%%:*}" --partitions "$${spec##*:}" --replication-factor 1
+        done
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+
+  postgres:
+    # Debian-based like the shared environment: 01-roles.sh needs bash, which alpine lacks.
+    image: postgres:16
+    environment:
+      POSTGRES_USER: kol_admin
+      POSTGRES_PASSWORD: e2e-admin
+      POSTGRES_DB: kol
+    volumes:
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kol_admin -d kol"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  metrics-writer:
+    build: ../../dbwriter
+    image: kol-dbwriter:e2e
+    command: ["python", "metrics_writer.py"]
+    environment:
+      BOOTSTRAP_SERVERS: kafka:19092
+      DATABASE_URL: postgresql://kol_app:e2e-app@postgres:5432/kol
+      MIN_KEYWORD_KOLS: "2"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+
+  stream-processor:
+    build: ../../processor
+    image: kol-stream-processor:e2e
+    environment:
+      BOOTSTRAP_SERVERS: kafka:19092
+      WINDOW_MINUTES: "15"
+      FLUSH_INTERVAL_SEC: "2"
+      DATABASE_URL: postgresql://kol_app:e2e-app@postgres:5432/kol
+      METRICS_PORT: "8000"
+    # A pod that must restart (aborted transaction, lost partitions) exits with code 1.
+    restart: on-failure
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      metrics-writer:
+        condition: service_started
+
+  # Test driver: produces events and checks PostgreSQL. Run with `docker compose run --rm checker`.
+  checker:
+    image: kol-stream-processor:e2e
+    profiles: ["checker"]
+    entrypoint: ["python", "/e2e/module3_check.py"]
+    environment:
+      BOOTSTRAP_SERVERS: kafka:19092
+      DATABASE_URL: postgresql://kol_app:e2e-app@postgres:5432/kol
+    volumes:
+      - ./:/e2e:ro
