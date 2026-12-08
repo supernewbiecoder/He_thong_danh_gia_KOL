@@ -18,13 +18,13 @@ class DashboardRepository:
                    COALESCE(SUM(engagement_score), 0) AS engagement_score,
                    COALESCE(SUM(window_events), 0) AS window_events,
                    COALESCE(SUM(velocity_per_min), 0) AS velocity_per_min
-            FROM kol.kol_scores WHERE (%s IS NULL OR platform = %s)
+            FROM kol.kol_scores WHERE (%s::text IS NULL OR platform = %s)
             """, (platform, platform),
         ).fetchone()
         platforms = self.connection.execute(
             """
             SELECT platform, COUNT(*) AS kols, COALESCE(SUM(total_events), 0) AS events
-            FROM kol.kol_scores WHERE (%s IS NULL OR platform = %s)
+            FROM kol.kol_scores WHERE (%s::text IS NULL OR platform = %s)
             GROUP BY platform ORDER BY platform
             """, (platform, platform),
         ).fetchall()
@@ -40,7 +40,7 @@ class DashboardRepository:
                    event_breakdown, metrics_total, metrics_window, engagement_score, window_score,
                    velocity_per_min, top_hashtags, last_event_at, updated_at
             FROM kol.kol_scores
-            WHERE (%s IS NULL OR platform = %s)
+            WHERE (%s::text IS NULL OR platform = %s)
               AND (%s = '' OR kol_id ILIKE %s OR COALESCE(handle, '') ILIKE %s)
             ORDER BY {order} DESC NULLS LAST, kol_id LIMIT %s OFFSET %s
             """, (platform, platform, search.strip(), pattern, pattern, limit, offset),
@@ -48,7 +48,7 @@ class DashboardRepository:
         total = self.connection.execute(
             """
             SELECT COUNT(*) AS total FROM kol.kol_scores
-            WHERE (%s IS NULL OR platform = %s)
+            WHERE (%s::text IS NULL OR platform = %s)
               AND (%s = '' OR kol_id ILIKE %s OR COALESCE(handle, '') ILIKE %s)
             """, (platform, platform, search.strip(), pattern, pattern),
         ).fetchone()["total"]

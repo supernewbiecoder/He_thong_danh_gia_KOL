@@ -34,6 +34,9 @@ results/
 data/
 *.log
 
+# Local project status
+/PLAN.md
+
 # ---- Editors / OS -----------------------------------------------------------
 .idea/
 .vscode/*
