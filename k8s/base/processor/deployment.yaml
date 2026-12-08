@@ -25,8 +25,8 @@ spec:
         prometheus.io/port: "8000"
         prometheus.io/job: stream-processor
     spec:
-      # Time to flush the in-memory state and commit offsets on SIGTERM.
-      terminationGracePeriodSeconds: 30
+      # Time to commit the last transaction (results + offsets) on SIGTERM.
+      terminationGracePeriodSeconds: 60
       containers:
         - name: stream-processor
           image: kol-stream-processor:1.0.0
@@ -55,8 +55,8 @@ spec:
             # from PostgreSQL when they show up again.
             - name: MAX_ACTIVE_KOLS
               value: "50000"
-            - name: MIN_KEYWORD_KOLS
-              value: "2"
+            # Keywords are published as partial counts per input partition; the "at least 2 KOLs"
+            # rule is applied by metrics-writer (MIN_KEYWORD_KOLS) on the sum.
             - name: POSTGRES_APP_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -64,12 +64,34 @@ spec:
                   key: password
             - name: DATABASE_URL
               value: postgresql://kol_app:$(POSTGRES_APP_PASSWORD)@kol-db-rw:5432/kol
+            # Before restoring KOLs after an assignment, wait (at most RESTORE_WAIT_SEC) until
+            # metrics-writer has stored the previous owner's last committed scores.
+            - name: METRICS_WRITER_GROUP
+              value: postgres-metrics-writer
+            - name: RESTORE_WAIT_SEC
+              value: "30"
+            - name: MAX_ACTIVE_KEYWORDS
+              value: "200000"
+            - name: HEARTBEAT_FILE
+              value: /tmp/processor-heartbeat
           readinessProbe:
             httpGet:
               path: /metrics
               port: metrics
             initialDelaySeconds: 5
             periodSeconds: 15
+          # The main loop touches HEARTBEAT_FILE on every iteration (at most a few seconds apart,
+          # 30 s + 30 s in the worst case of a restore wait plus a transaction commit). Stale for
+          # 2 minutes means the loop is stuck: restart the pod, it resumes from committed offsets.
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import os,sys,time; sys.exit(time.time() - os.path.getmtime('/tmp/processor-heartbeat') > 120)"
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 2
           resources:
             requests:
               cpu: 100m

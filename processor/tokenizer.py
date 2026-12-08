@@ -8,9 +8,12 @@ URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 MENTION_RE = re.compile(r"@[\w.-]+")
 HASHTAG_IN_TEXT_RE = re.compile(r"#([\w\d_À-ỹ]+)", re.UNICODE)
 WORD_RE = re.compile(r"[\wÀ-ỹ]{3,}", re.UNICODE)
-# Letters that only exist in Vietnamese: their presence marks a Vietnamese text even without `lang`.
+# Letters that exist only in Vietnamese: their presence marks a Vietnamese text even when `lang`
+# is missing or wrong. Letters Vietnamese shares with other languages (à á â ã è é ê ì í ò ó ô õ ù
+# ú ý, and ă which Romanian uses) are left out on purpose: "não", "você", "café", "Ciocărlia"
+# are Portuguese, French or Romanian, not Vietnamese.
 VIETNAMESE_RE = re.compile(
-    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", re.IGNORECASE
+    r"[ạảầấậẩẫằắặẳẵẹẻẽềếệểễịỉĩọỏồốộổỗơờớợởỡụủũưừứựửữỳỵỷỹđ]", re.IGNORECASE
 )
 # Vietnamese words are mostly two syllables ("sản phẩm", "làn da"), so phrases are built inside
 # runs of letters only: punctuation and digits end a phrase.
@@ -59,7 +62,69 @@ STOPWORDS: frozenset[str] = frozenset({
     "don", "doesn", "didn", "isn", "aren", "wasn", "weren", "won", "couldn", "shouldn",
     "wouldn", "haven", "hasn", "com", "org", "net", "www", "http", "https", "amp",
     "really", "even", "still", "much", "want", "know", "think", "going", "being", "way",
+    # Function words and filler that topped the live Bluesky ranking (07/12/2026)
+    "why", "too", "him", "got", "because", "those", "could", "right", "made", "little",
+    "something", "thank", "thanks", "while", "every", "look", "looks", "getting", "down", "did",
+    "ever", "never", "before", "take", "until", "say", "saying", "things", "thing", "another",
+    "around", "feel", "yeah", "better", "always", "let", "enough", "same", "without", "sure",
+    "thought", "though", "already", "again", "own", "everyone", "pretty", "put", "must", "whole",
+    "once", "give", "someone", "since", "bit", "finally", "anything", "anyone", "away", "doing",
+    "started", "might", "makes", "mean", "tell", "cause", "lol", "yes", "okay", "got", "gets",
+    "went", "come", "came", "comes", "keep", "seen", "done", "lot", "lots", "kind", "actually",
+    "maybe", "probably", "today", "tonight", "tomorrow", "yesterday", "morning", "via", "per",
+    "ago", "off", "isn", "ain", "ive", "im", "youre", "theyre", "thats", "dont", "cant",
+    "here", "there", "where", "everything", "nothing", "anyway", "who", "whom", "whose",
+    "our", "ours", "yours", "hers", "its", "theirs", "myself", "yourself", "himself", "herself",
+    # Pieces of bare links: "youtu.be/x", "bsky.app/profile/x"
+    "youtu", "bsky", "app", "profile", "social",
 })
+
+# Stopwords of the other languages common on Bluesky. A text uses its own language's list plus
+# English (posts mix in English); a text without `lang` uses all of them. Kept apart because a
+# stopword in one language is a real word in another ("die" in German / English).
+STOPWORDS_BY_LANG: dict[str, frozenset[str]] = {
+    "de": frozenset({
+        "der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer",
+        "und", "oder", "aber", "ich", "du", "er", "sie", "es", "wir", "ihr", "mit", "auf",
+        "für", "von", "zu", "im", "ist", "sind", "war", "nicht", "auch", "noch", "nur", "wie",
+        "was", "wenn", "dass", "so", "schon", "mal", "hat", "habe", "haben", "wird", "werden",
+        "bei", "aus", "nach", "über", "kann", "mir", "mich", "dich", "uns", "sich", "man",
+        "jetzt", "hier", "doch", "ja", "nein", "sehr", "mehr", "alle", "alles", "heute", "gibt",
+    }),
+    "es": frozenset({
+        "que", "para", "por", "con", "los", "las", "del", "una", "uno", "unos", "unas", "como",
+        "pero", "más", "este", "esta", "esto", "eso", "ese", "esa", "son", "está", "están",
+        "muy", "también", "hay", "todo", "todos", "porque", "cuando", "donde", "nos", "les",
+        "sus", "sin", "sobre", "entre", "hasta", "desde", "ya", "fue", "ser", "hoy", "bien",
+    }),
+    "pt": frozenset({
+        "que", "para", "por", "com", "não", "uma", "uns", "umas", "como", "mas", "mais", "os",
+        "as", "dos", "das", "nos", "nas", "pelo", "pela", "este", "esta", "isso", "isto",
+        "esse", "essa", "são", "está", "estão", "tem", "têm", "muito", "também", "todo",
+        "todos", "porque", "quando", "onde", "eu", "você", "ele", "ela", "eles", "elas",
+        "meu", "minha", "seu", "sua", "foi", "ser", "hoje", "bem", "aqui", "já", "ainda",
+    }),
+    "fr": frozenset({
+        "les", "des", "une", "est", "pas", "que", "qui", "pour", "dans", "sur", "avec", "par",
+        "mais", "plus", "tout", "tous", "cette", "ces", "son", "ses", "aux", "été", "sont",
+        "fait", "être", "avoir", "nous", "vous", "ils", "elles", "elle", "très", "bien",
+        "aussi", "comme", "même", "quand", "encore", "rien", "moi", "toi", "lui", "leur",
+    }),
+    "nl": frozenset({
+        "het", "een", "van", "en", "dat", "die", "niet", "zijn", "voor", "met", "maar", "ook",
+        "als", "nog", "wel", "bij", "dan", "naar", "heb", "hebben", "wordt", "worden", "deze",
+        "dit", "wat", "zo", "mijn", "jij", "ik", "je", "we", "ze", "hij", "zij", "nu", "er",
+    }),
+}
+ALL_FOREIGN_STOPWORDS: frozenset[str] = frozenset().union(*STOPWORDS_BY_LANG.values())
+
+
+def stopwords_for(lang: str) -> frozenset[str]:
+    """English stopwords plus those of `lang` ("pt-BR" -> "pt"); every list when lang is unknown."""
+    base = lang.split("-")[0].lower()
+    if not base:
+        return STOPWORDS | ALL_FOREIGN_STOPWORDS
+    return STOPWORDS | STOPWORDS_BY_LANG.get(base, frozenset())
 
 
 def normalize_tag(raw: str) -> str:
@@ -68,9 +133,14 @@ def normalize_tag(raw: str) -> str:
     return cleaned
 
 
+def event_lang(event: dict) -> str:
+    return str(event.get("lang") or event.get("default_language") or "").lower()
+
+
 def is_vietnamese(event: dict, text: str) -> bool:
-    lang = str(event.get("lang") or event.get("default_language") or "").lower()
-    return lang.startswith("vi") or bool(VIETNAMESE_RE.search(text))
+    # Letters checked even when lang says otherwise: Bluesky clients often tag posts with the
+    # app's UI language ("en") rather than the language actually written.
+    return event_lang(event).startswith("vi") or bool(VIETNAMESE_RE.search(text))
 
 
 def vietnamese_keywords(text: str) -> list[str]:
@@ -137,7 +207,8 @@ def extract_keywords_and_hashtags(
     if not isinstance(text, str) or not text.strip():
         return list(results.items())[:max_keywords_per_event]
 
-    # 2. Inline #hashtags in text
+    # 2. Inline #hashtags in text. URLs go first: "https://x.com/page#anchor" is not a hashtag.
+    text = URL_RE.sub(" ", text)
     for match in HASHTAG_IN_TEXT_RE.finditer(text):
         tag = normalize_tag(match.group(1))
         if len(tag) >= 2 and not tag.isdigit():
@@ -146,9 +217,8 @@ def extract_keywords_and_hashtags(
     if not extract_from_text:
         return list(results.items())[:max_keywords_per_event]
 
-    # 3. Clean URLs, @mentions, and #hashtags before extracting plain words
-    cleaned_text = URL_RE.sub(" ", text)
-    cleaned_text = MENTION_RE.sub(" ", cleaned_text)
+    # 3. Clean @mentions and #hashtags (URLs are already gone) before extracting plain words
+    cleaned_text = MENTION_RE.sub(" ", text)
     cleaned_text = HASHTAG_IN_TEXT_RE.sub(" ", cleaned_text)
 
     if is_vietnamese(event, cleaned_text):
@@ -159,11 +229,12 @@ def extract_keywords_and_hashtags(
                 break
         return list(results.items())[:max_keywords_per_event]
 
+    stopwords = stopwords_for(event_lang(event))
     for match in WORD_RE.finditer(cleaned_text):
         word = match.group(0).lower().strip("_")
         if len(word) < 3 or len(word) > 32 or word.isdigit():
             continue
-        if word in STOPWORDS:
+        if word in stopwords:
             continue
         # Do not overwrite if already registered as a hashtag
         if word not in results:

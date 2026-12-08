@@ -94,6 +94,8 @@ services:
       BOOTSTRAP_SERVERS: kafka-1:19092,kafka-2:19092,kafka-3:19092
       DATABASE_URL: postgresql://kol_app:${POSTGRES_APP_PASSWORD:?set it in .env.shared}@postgres:5432/kol
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Distinct KOLs (summed over all partitions) before a keyword counts as trending.
+      MIN_KEYWORD_KOLS: ${PROCESSOR_MIN_KEYWORD_KOLS:-2}
     depends_on:
       db-writer:
         condition: service_started

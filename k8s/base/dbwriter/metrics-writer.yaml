@@ -1,5 +1,6 @@
 # Module 4: stores the results of Module 3 (kol.metrics.*) in PostgreSQL:
-#   kol.kol_scores (latest per KOL), kol.kol_score_history (per minute), kol.keyword_metrics.
+#   kol.kol_scores (latest per KOL), kol.kol_score_history (per minute), kol.keyword_metrics
+#   (sum of the per-partition counts kept in kol.keyword_partials).
 # Same image as db-writer, different entry point and consumer group (postgres-metrics-writer).
 apiVersion: apps/v1
 kind: Deployment
@@ -40,6 +41,9 @@ spec:
               value: postgresql://kol_app:$(POSTGRES_APP_PASSWORD)@kol-db-rw:5432/kol
             - name: HISTORY_RETENTION_DAYS
               value: "7"
+            # Distinct KOLs (summed over all partitions) before a keyword counts as trending.
+            - name: MIN_KEYWORD_KOLS
+              value: "2"
           resources:
             requests:
               cpu: 50m

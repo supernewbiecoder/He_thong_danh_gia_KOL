@@ -48,6 +48,12 @@ KEYWORDS_PUBLISHED = Counter(
     "Total trending keyword updates published to kol.metrics.keywords",
 )
 
+DELIVERY_FAILURES = Counter(
+    "processor_delivery_failures_total",
+    "Messages Kafka did not accept after all retries (the output is lost until the next update)",
+    ["topic"],
+)
+
 PROCESSING_LATENCY = Histogram(
     "processor_event_processing_seconds",
     "Time spent validating and updating in-memory state per event",
@@ -89,6 +95,18 @@ REBALANCES = Counter(
 KOLS_EVICTED = Counter(
     "processor_kols_evicted_total",
     "KOLs dropped from memory because MAX_ACTIVE_KOLS was reached (least recently active first)",
+)
+
+TRANSACTIONS = Counter(
+    "processor_transactions_total",
+    "Kafka transactions (results + consumed offsets): committed, aborted or failed",
+    ["result"],
+)
+
+RESTORE_WAIT = Histogram(
+    "processor_restore_wait_seconds",
+    "Time spent waiting for metrics-writer to catch up before restoring KOLs from PostgreSQL",
+    buckets=(0.01, 0.1, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0),
 )
 
 KOLS_RESTORED = Counter(
