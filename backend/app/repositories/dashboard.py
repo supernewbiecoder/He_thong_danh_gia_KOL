@@ -3,6 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 import psycopg
+from psycopg import sql
+
+from processor.tokenizer import STOPWORDS
 
 
 class DashboardRepository:
@@ -12,47 +15,68 @@ class DashboardRepository:
         self.connection = connection
 
     def summary(self, platform: str | None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        score = self.connection.execute(
+        rows = self.connection.execute(
             """
-            SELECT COUNT(*) AS kols, COALESCE(SUM(total_events), 0) AS events,
+            SELECT platform, COUNT(*) AS kols, COALESCE(SUM(total_events), 0) AS events,
                    COALESCE(SUM(engagement_score), 0) AS engagement_score,
                    COALESCE(SUM(window_events), 0) AS window_events,
                    COALESCE(SUM(velocity_per_min), 0) AS velocity_per_min
-            FROM kol.kol_scores WHERE (%s::text IS NULL OR platform = %s::text)
-            """, (platform, platform),
-        ).fetchone()
-        platforms = self.connection.execute(
-            """
-            SELECT platform, COUNT(*) AS kols, COALESCE(SUM(total_events), 0) AS events
-            FROM kol.kol_scores WHERE (%s::text IS NULL OR platform = %s::text)
-            GROUP BY platform ORDER BY platform
+            FROM kol.kol_scores
+            WHERE (%s::text IS NULL OR platform = %s::text)
+            GROUP BY GROUPING SETS ((platform), ())
+            ORDER BY GROUPING(platform) DESC, platform
             """, (platform, platform),
         ).fetchall()
+        score, *platform_rows = rows
+        platforms = [{key: row[key] for key in ("platform", "kols", "events")} for row in platform_rows]
         return score, platforms
 
     def list_kols(
-        self, platform: str | None, search: str, order: str, limit: int, offset: int,
+        self, period: int, platform: str | None, search: str, order: str, limit: int, offset: int,
     ) -> tuple[list[dict[str, Any]], int]:
-        pattern = f"%{search.strip()}%"
+        search = search.strip()
         rows = self.connection.execute(
-            f"""
-            SELECT kol_id, platform, handle, followers, total_events, window_events, window_minutes,
-                   event_breakdown, metrics_total, metrics_window, engagement_score, window_score,
-                   velocity_per_min, top_hashtags, last_event_at, updated_at
-            FROM kol.kol_scores
-            WHERE (%s::text IS NULL OR platform = %s::text)
-              AND (%s::text = '' OR kol_id ILIKE %s OR COALESCE(handle, '') ILIKE %s)
-            ORDER BY {order} DESC NULLS LAST, kol_id LIMIT %s OFFSET %s
-            """, (platform, platform, search.strip(), pattern, pattern, limit, offset),
+            sql.SQL("""
+            WITH activity AS (
+                SELECT platform, kol_id, COUNT(*) AS period_events
+                FROM kol.social_events
+                WHERE created_at >= statement_timestamp() - make_interval(mins => %(period)s)
+                  AND created_at <= statement_timestamp()
+                  AND (%(platform)s::text IS NULL OR platform = %(platform)s)
+                GROUP BY platform, kol_id
+            ), matching AS (
+                SELECT scores.kol_id, activity.period_events, scores.{order} AS ranking_value
+                FROM kol.kol_scores AS scores
+                JOIN activity USING (platform, kol_id)
+                WHERE (%(search)s::text = '' OR scores.kol_id ILIKE %(pattern)s
+                       OR COALESCE(scores.handle, '') ILIKE %(pattern)s)
+            ), page AS (
+                SELECT kol_id, period_events, ranking_value
+                FROM matching
+                ORDER BY ranking_value DESC NULLS LAST, kol_id
+                LIMIT %(limit)s OFFSET %(offset)s
+            ), totals AS (
+                SELECT COUNT(*) AS matching_count FROM matching
+            )
+            SELECT scores.kol_id, scores.platform, scores.handle, scores.followers,
+                   scores.total_events, scores.window_events, scores.window_minutes,
+                   scores.event_breakdown, scores.metrics_total, scores.metrics_window,
+                   scores.engagement_score, scores.window_score, scores.velocity_per_min,
+                   scores.top_hashtags, scores.last_event_at, scores.updated_at,
+                   page.period_events, totals.matching_count
+            FROM totals
+            LEFT JOIN page ON TRUE
+            LEFT JOIN kol.kol_scores AS scores ON scores.kol_id = page.kol_id
+            ORDER BY page.ranking_value DESC NULLS LAST, page.kol_id
+            """).format(order=sql.Identifier(order)),
+            {"period": period, "platform": platform, "search": search,
+             "pattern": f"%{search}%", "limit": limit, "offset": offset},
         ).fetchall()
-        total = self.connection.execute(
-            """
-            SELECT COUNT(*) AS total FROM kol.kol_scores
-            WHERE (%s::text IS NULL OR platform = %s::text)
-              AND (%s::text = '' OR kol_id ILIKE %s OR COALESCE(handle, '') ILIKE %s)
-            """, (platform, platform, search.strip(), pattern, pattern),
-        ).fetchone()["total"]
-        return rows, int(total)
+        total = rows[0]["matching_count"]
+        items = [row for row in rows if row["kol_id"] is not None]
+        for row in items:
+            del row["matching_count"]
+        return items, total
 
     def get_kol(self, kol_id: str) -> dict[str, Any] | None:
         return self.connection.execute(
@@ -69,14 +93,85 @@ class DashboardRepository:
             """, (kol_id, days),
         ).fetchall()
 
-    def keywords(self, search: str, limit: int) -> list[dict[str, Any]]:
-        pattern = f"%{search.strip()}%"
+    def keywords(
+        self, search: str, limit: int, period: int, platform: str | None, kind: str,
+    ) -> list[dict[str, Any]]:
         return self.connection.execute(
             """
-            SELECT keyword, is_hashtag, count, total_count, window_minutes, velocity_per_min,
-                   platforms, unique_kols, updated_at FROM kol.keyword_metrics
-            WHERE (%s::text = '' OR keyword ILIKE %s) ORDER BY count DESC, keyword LIMIT %s
-            """, (search.strip(), pattern, limit),
+            WITH occurrences AS MATERIALIZED (
+                SELECT events.kol_id, events.platform, terms.keyword, terms.is_hashtag
+                FROM kol.social_events AS events
+                CROSS JOIN LATERAL (
+                    SELECT DISTINCT lower(ltrim(btrim(tag), '#')) AS keyword, true AS is_hashtag
+                    FROM unnest(events.hashtags || events.tags) AS tags(tag)
+                    WHERE %(kind)s <> 'keyword'
+                    UNION ALL
+                    SELECT word, false
+                    FROM unnest(tsvector_to_array(to_tsvector('simple', regexp_replace(
+                        events.text, '(https?://|www[.])[^[:space:]]+|[@#][[:alnum:]_.-]+', ' ', 'gi'
+                    )))) AS words(word)
+                    WHERE %(kind)s <> 'hashtag' AND char_length(word) BETWEEN 3 AND 32
+                      AND word ~ '[[:alpha:]]' AND word <> ALL (%(stopwords)s::text[])
+                ) AS terms
+                WHERE events.created_at BETWEEN statement_timestamp() - make_interval(mins => %(period)s)
+                                            AND statement_timestamp()
+                  AND (%(platform)s::text IS NULL OR events.platform = %(platform)s)
+                  AND events.event_type IN ('post', 'comment', 'reply')
+                  AND char_length(terms.keyword) >= 2 AND terms.keyword !~ '^[0-9]+$'
+                  AND (%(pattern)s::text IS NULL OR terms.keyword ILIKE %(pattern)s)
+            ), popular AS (
+                SELECT keyword, is_hashtag, COUNT(*) AS count
+                FROM occurrences GROUP BY keyword, is_hashtag
+                ORDER BY count DESC, keyword, is_hashtag DESC LIMIT %(limit)s
+            )
+            SELECT popular.keyword, popular.is_hashtag, popular.count, saved.total_count,
+                   %(period)s AS window_minutes,
+                   round(popular.count::numeric / %(period)s, 4) AS velocity_per_min,
+                   jsonb_build_object(
+                       'bluesky', COUNT(*) FILTER (WHERE occurrences.platform = 'bluesky'),
+                       'youtube', COUNT(*) FILTER (WHERE occurrences.platform = 'youtube')
+                   ) AS platforms,
+                   COUNT(DISTINCT occurrences.kol_id) AS unique_kols, statement_timestamp() AS updated_at
+            FROM popular
+            JOIN occurrences USING (keyword, is_hashtag)
+            LEFT JOIN kol.keyword_metrics AS saved ON saved.keyword = popular.keyword
+                                                  AND saved.is_hashtag = popular.is_hashtag
+            GROUP BY popular.keyword, popular.is_hashtag, popular.count, saved.total_count
+            ORDER BY popular.count DESC, popular.keyword, popular.is_hashtag DESC
+            """,
+            {"period": period, "platform": platform, "limit": limit, "kind": kind,
+             "pattern": f"%{search.strip()}%" if search.strip() else None, "stopwords": sorted(STOPWORDS)},
+        ).fetchall()
+
+    def keyword_kols(self, keyword: str, is_hashtag: bool, period: int, platform: str | None) -> list[dict[str, Any]]:
+        if is_hashtag:
+            match = sql.SQL("""(events.hashtags @> ARRAY[%(keyword)s]::text[]
+                OR events.tags @> ARRAY[%(keyword)s]::text[]
+                OR (events.platform = 'youtube' AND EXISTS (
+                    SELECT 1 FROM unnest(events.tags) AS tag(value)
+                    WHERE lower(ltrim(btrim(tag.value), '#')) = %(keyword)s
+                )))""")
+        else:
+            match = sql.SQL("to_tsvector('simple', events.text) @@ phraseto_tsquery('simple', %(keyword)s)")
+        return self.connection.execute(
+            sql.SQL("""
+            WITH matches AS (
+                SELECT events.platform, events.kol_id, COUNT(*) AS matching_events
+                FROM kol.social_events AS events
+                WHERE events.created_at BETWEEN statement_timestamp() - make_interval(mins => %(period)s)
+                                            AND statement_timestamp()
+                  AND (%(platform)s::text IS NULL OR events.platform = %(platform)s)
+                  AND events.event_type IN ('post', 'comment', 'reply')
+                  AND {match}
+                GROUP BY events.platform, events.kol_id
+            )
+            SELECT scores.kol_id, scores.platform, scores.handle, matches.matching_events, scores.engagement_score
+            FROM matches
+            JOIN kol.kol_scores AS scores USING (platform, kol_id)
+            ORDER BY matches.matching_events DESC, scores.engagement_score DESC, scores.kol_id
+            LIMIT 10
+            """).format(match=match),
+            {"keyword": keyword, "period": period, "platform": platform},
         ).fetchall()
 
     def platform_breakdown(self) -> list[dict[str, Any]]:
