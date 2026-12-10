@@ -29,6 +29,7 @@ class KOLScore(BaseModel):
     kol_id: str
     platform: str
     handle: str | None = None
+    avatar_url: str | None = None
     followers: int | None = None
     total_events: int
     window_events: int
@@ -44,11 +45,27 @@ class KOLScore(BaseModel):
     updated_at: datetime
 
 
+class KOLRankingItem(KOLScore):
+    period_events: int
+
+
 class KOLListResponse(BaseModel):
     period_minutes: int
     platform: str
     total: int
-    items: list[KOLScore]
+    items: list[KOLRankingItem]
+
+
+class KOLTopPage(KOLListResponse):
+    page: int
+    page_size: int
+    total_pages: int
+    avatars_pending: bool
+
+
+class KOLAvatarsResponse(BaseModel):
+    avatars: dict[str, str]
+    pending: bool
 
 
 class ScoreHistoryPoint(BaseModel):
@@ -69,7 +86,7 @@ class KeywordMetric(BaseModel):
     keyword: str
     is_hashtag: bool
     count: int
-    total_count: int
+    total_count: int | None
     window_minutes: int
     velocity_per_min: float
     platforms: dict[str, Any]
@@ -79,8 +96,27 @@ class KeywordMetric(BaseModel):
 
 class KeywordListResponse(BaseModel):
     period_minutes: int
+    platform: str
     total: int
     items: list[KeywordMetric]
+
+
+class KeywordKOL(BaseModel):
+    kol_id: str
+    platform: str
+    handle: str | None = None
+    avatar_url: str | None = None
+    matching_events: int
+    engagement_score: float
+
+
+class KeywordKOLResponse(BaseModel):
+    keyword: str
+    is_hashtag: bool
+    period_minutes: int
+    platform: str
+    avatars_pending: bool
+    items: list[KeywordKOL]
 
 
 class PlatformBreakdown(BaseModel):

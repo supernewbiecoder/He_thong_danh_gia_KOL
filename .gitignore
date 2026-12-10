@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 !.env.shared.example
+!/backend/.env.remote.example
 *.local.yaml
 *.local.yml
 kubeconfig*
@@ -13,6 +14,7 @@ kubeconfig*
 __pycache__/
 *.py[cod]
 .venv/
+.venv-backend/
 venv/
 env/
 *.egg-info/

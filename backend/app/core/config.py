@@ -16,6 +16,7 @@ class Settings:
         if origin.strip()
     )
     api_prefix: str = "/api/v1"
+    youtube_api_key: str = os.getenv("YOUTUBE_API_KEY", "").strip()
 
 
 settings = Settings()
