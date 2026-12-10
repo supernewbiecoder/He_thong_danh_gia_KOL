@@ -138,3 +138,20 @@ CREATE TABLE IF NOT EXISTS kol.kol_score_history (
 CREATE INDEX IF NOT EXISTS kol_score_history_bucket_idx ON kol.kol_score_history (bucket);
 
 RESET ROLE;
+
+SET ROLE kol_app;
+ALTER TABLE kol.kol_scores
+    ADD COLUMN IF NOT EXISTS content_snapshots jsonb NOT NULL DEFAULT '{}'::jsonb;
+CREATE TABLE IF NOT EXISTS kol.keyword_partials (
+    keyword text NOT NULL,
+    source_partition text NOT NULL,
+    is_hashtag boolean NOT NULL DEFAULT false,
+    count integer NOT NULL DEFAULT 0,
+    total_count integer NOT NULL DEFAULT 0,
+    window_minutes integer NOT NULL DEFAULT 15,
+    platforms jsonb NOT NULL DEFAULT '{}'::jsonb,
+    unique_kols integer NOT NULL DEFAULT 0,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (keyword, source_partition)
+);
+RESET ROLE;

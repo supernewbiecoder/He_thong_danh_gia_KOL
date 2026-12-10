@@ -90,6 +90,7 @@ services:
   # At-least-once: offsets are committed only after the database transaction commits.
   db-writer:
     build: ./module4-database/dbwriter
+    profiles: ["raw-storage"]
     image: kol-dbwriter:1.0.0
     container_name: kol-db-writer
     environment:
@@ -115,6 +116,7 @@ services:
   # Stores the results of Module 3 (kol.metrics.*) in kol.kol_scores / kol_score_history /
   # keyword_metrics. Same image as db-writer, different entry point.
   metrics-writer:
+    build: ./module4-database/dbwriter
     image: kol-dbwriter:1.0.0
     container_name: kol-metrics-writer
     command: ["python", "metrics_writer.py"]
@@ -123,8 +125,8 @@ services:
       DATABASE_URL: postgresql://kol_app:${POSTGRES_APP_PASSWORD:?set it in .env.shared}@postgres:5432/kol
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     depends_on:
-      db-writer:
-        condition: service_started
+      kafka-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   # Module 3 restores each KOL's cumulative totals from kol.kol_scores after a restart.
