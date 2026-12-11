@@ -500,7 +500,7 @@ class YouTubeCollector(Collector):
     def comment_event(builder: EventBuilder, item: dict[str, Any], video_id: str,
                       channel_id: str, parent_id: str, event_type: str) -> dict[str, Any]:
         snippet = item.get("snippet", {})
-        return builder.build(
+        event = builder.build(
             event_type=event_type, content_id=item.get("id", ""), parent_id=parent_id,
             kol_id=f"youtube:{channel_id}",
             author_id=f"youtube:{snippet.get('authorChannelId', {}).get('value', 'unknown')}",
@@ -509,6 +509,8 @@ class YouTubeCollector(Collector):
             text=snippet.get("textDisplay", ""), created_at=snippet.get("publishedAt"),
             metrics={"likes": int(snippet.get("likeCount", 0))},
         )
+        event["root_id"] = video_id
+        return event
 
 
 class BlueskyCollector(Collector):

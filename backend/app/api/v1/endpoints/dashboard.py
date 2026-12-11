@@ -23,6 +23,7 @@ router = APIRouter()
 TOP_KOL_LIMIT = 100
 DEFAULT_ACTIVITY_PERIOD = 30
 ACTIVITY_PERIODS = (DEFAULT_ACTIVITY_PERIOD, 1440, 4320, 10080)
+DashboardTopic = Literal["all", "football", "entertainment"]
 
 
 def platform_value(platform: str) -> str | None:
@@ -60,13 +61,16 @@ def attach_cached_avatars(request: Request, rows: list[dict[str, Any]]) -> bool:
 
 def ranked_kols(
     request: Request, period: int, platform: str, search: str, sort: str, limit: int, offset: int,
+    topic: DashboardTopic,
 ) -> tuple[list[dict[str, Any]], int]:
     check_ranking_period(period)
     if sort not in ("engagement_score", "window_score", "velocity_per_min", "total_events", "followers"):
         raise HTTPException(status_code=400, detail=f"unsupported sort: {sort}")
     selected_platform = platform_value(platform)
     with get_connection(request) as connection:
-        rows, total = DashboardRepository(connection).list_kols(period, selected_platform, search, sort, limit, offset)
+        rows, total = DashboardRepository(connection).list_kols(
+            period, selected_platform, search, sort, limit, offset, topic=None if topic == "all" else topic,
+        )
     return rows, total
 
 
@@ -89,8 +93,9 @@ def kols(
     period: int = Query(DEFAULT_ACTIVITY_PERIOD, description="Activity period in minutes: 30, 1440, 4320, or 10080"),
     platform: str = Query("all"), search: str = Query("", max_length=100),
     sort: str = Query("engagement_score"), limit: int = Query(10, ge=1, le=100), offset: int = Query(0, ge=0),
+    topic: DashboardTopic = Query("all"),
 ) -> KOLListResponse:
-    rows, total = ranked_kols(request, period, platform, search, sort, limit, offset)
+    rows, total = ranked_kols(request, period, platform, search, sort, limit, offset, topic)
     attach_avatars(request, rows)
     return KOLListResponse(period_minutes=period, platform=platform, total=total, items=serialize_rows(rows))
 
@@ -101,12 +106,13 @@ def top_kols(
     period: int = Query(DEFAULT_ACTIVITY_PERIOD, description="Activity period in minutes: 30, 1440, 4320, or 10080"),
     platform: str = Query("all"), search: str = Query("", max_length=100), sort: str = Query("engagement_score"),
     page: int = Query(1, ge=1), page_size: int = Query(10, description="Rows per page: 10, 15, or 50"),
+    topic: DashboardTopic = Query("all"),
 ) -> KOLTopPage:
     if page_size not in (10, 15, 50):
         raise HTTPException(status_code=400, detail="page_size must be 10, 15, or 50")
     offset = min((page - 1) * page_size, TOP_KOL_LIMIT)
     limit = min(page_size, TOP_KOL_LIMIT - offset)
-    rows, matching_count = ranked_kols(request, period, platform, search, sort, limit, offset)
+    rows, matching_count = ranked_kols(request, period, platform, search, sort, limit, offset, topic)
     total = min(matching_count, TOP_KOL_LIMIT)
     pending = attach_cached_avatars(request, rows)
     return KOLTopPage(
@@ -145,11 +151,14 @@ def keywords(
     period: int = Query(DEFAULT_ACTIVITY_PERIOD), limit: int = Query(20, ge=1, le=100),
     search: str = Query("", max_length=100),
     platform: str = Query("all"), kind: Literal["all", "hashtag", "keyword"] = Query("all"),
+    topic: DashboardTopic = Query("all"),
 ) -> KeywordListResponse:
     check_ranking_period(period)
     selected_platform = platform_value(platform)
     with get_connection(request) as connection:
-        rows = DashboardRepository(connection).keywords(search, limit, period, selected_platform, kind)
+        rows = DashboardRepository(connection).keywords(
+            search, limit, period, selected_platform, kind, topic=None if topic == "all" else topic,
+        )
     return KeywordListResponse(period_minutes=period, platform=platform, total=len(rows), items=serialize_rows(rows))
 
 
@@ -158,6 +167,7 @@ def keyword_kols(
     request: Request,
     keyword: str = Query(..., min_length=1, max_length=500), is_hashtag: bool = Query(False),
     period: int = Query(DEFAULT_ACTIVITY_PERIOD), platform: str = Query("all"),
+    topic: DashboardTopic = Query("all"),
 ) -> KeywordKOLResponse:
     check_ranking_period(period)
     selected_platform = platform_value(platform)
@@ -167,7 +177,9 @@ def keyword_kols(
     if not keyword:
         raise HTTPException(status_code=400, detail="keyword must not be blank")
     with get_connection(request) as connection:
-        rows = DashboardRepository(connection).keyword_kols(keyword, is_hashtag, period, selected_platform)
+        rows = DashboardRepository(connection).keyword_kols(
+            keyword, is_hashtag, period, selected_platform, topic=None if topic == "all" else topic,
+        )
     pending = attach_cached_avatars(request, rows)
     return KeywordKOLResponse(
         keyword=keyword, is_hashtag=is_hashtag, period_minutes=period, platform=platform,

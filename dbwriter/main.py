@@ -60,6 +60,8 @@ ON CONFLICT (event_id) DO UPDATE SET
     mentions          = EXCLUDED.mentions,
     tags              = EXCLUDED.tags,
     metrics           = EXCLUDED.metrics,
+    category_id       = COALESCE(NULLIF(EXCLUDED.category_id, ''), kol.social_events.category_id),
+    root_id           = COALESCE(EXCLUDED.root_id, kol.social_events.root_id),
     topics            = EXCLUDED.topics,
     media             = EXCLUDED.media,
     facets            = EXCLUDED.facets,

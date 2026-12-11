@@ -23,6 +23,7 @@ KEYWORD_LIMIT = 6
 PERIODS = {"30 phút": 30, "1 ngày": 1440, "3 ngày": 4320, "7 ngày": 10080}
 PLATFORMS = {"Tất cả": "all", "YouTube": "youtube", "Bluesky": "bluesky"}
 PLATFORM_NAMES = {"youtube": "YouTube", "bluesky": "Bluesky"}
+TOPICS = {"Tất cả": "all", "Bóng đá": "football", "Giải trí": "entertainment"}
 # Màu nền tảng dùng thống nhất cho cột xếp hạng, thanh tỉ lệ từ khóa và cửa sổ chi tiết.
 PLATFORM_COLORS = {"youtube": "#e0312f", "bluesky": "#1b7fe0"}
 DEFAULT_COLOR = "#14213d"
@@ -60,34 +61,37 @@ def load_summary(platform: str) -> dict[str, Any]:
 
 
 @st.cache_data(ttl=10)
-def load_kols(platform: str, search: str, period: int, sort: str) -> dict[str, Any]:
+def load_kols(platform: str, topic: str, search: str, period: int, sort: str) -> dict[str, Any]:
     if PREVIEW_MODE:
         return {"items": [], "total": 0}
     return api_get(
-        "/kols", timeout=15, period=period, platform=platform, search=search, sort=sort, limit=KOL_LIMIT,
+        "/kols", timeout=15, period=period, platform=platform, topic=topic, search=search, sort=sort, limit=KOL_LIMIT,
     )
 
 
 @st.cache_data(ttl=10)
-def load_top_kols(platform: str, search: str, period: int, sort: str, page: int, page_size: int) -> dict[str, Any]:
+def load_top_kols(
+    platform: str, topic: str, search: str, period: int, sort: str, page: int, page_size: int,
+) -> dict[str, Any]:
     return api_get(
-        "/kols/top", timeout=20, period=period, platform=platform, search=search,
+        "/kols/top", timeout=20, period=period, platform=platform, topic=topic, search=search,
         sort=sort, page=page, page_size=page_size,
     )
 
 
 @st.cache_data(ttl=45)
-def load_keywords(platform: str, period: int, search: str = "", kind: str = "all") -> list[dict[str, Any]]:
+def load_keywords(platform: str, topic: str, period: int, search: str, kind: str) -> list[dict[str, Any]]:
     if PREVIEW_MODE:
         return []
-    return api_get("/keywords", timeout=35, period=period, platform=platform, search=search,
+    return api_get("/keywords", timeout=35, period=period, platform=platform, topic=topic, search=search,
                    kind=kind, limit=KEYWORD_LIMIT)["items"]
 
 
 @st.cache_data(ttl=10)
-def load_keyword_kols(keyword: str, is_hashtag: bool, period: int, platform: str) -> dict[str, Any]:
+def load_keyword_kols(keyword: str, is_hashtag: bool, period: int, platform: str, topic: str) -> dict[str, Any]:
     return api_get(
-        "/keywords/kols", timeout=20, keyword=keyword, is_hashtag=is_hashtag, period=period, platform=platform,
+        "/keywords/kols", timeout=20, keyword=keyword, is_hashtag=is_hashtag, period=period,
+        platform=platform, topic=topic,
     )
 
 
@@ -156,10 +160,14 @@ def platform_split(row: dict[str, Any]) -> str:
 
 
 @st.dialog("KOL liên quan", width="large")
-def show_keyword_kols(keyword: dict[str, Any], platform: str, period_label: str) -> None:
+def show_keyword_kols(keyword: dict[str, Any], platform: str, period_label: str, topic_label: str) -> None:
     st.subheader(keyword_name(keyword), anchor=False)
-    st.caption(f'{period_label} gần nhất · {PLATFORM_NAMES.get(platform, "Tất cả nền tảng")}')
-    result = load_keyword_kols(keyword["keyword"], keyword["is_hashtag"], PERIODS[period_label], platform)
+    scope = [f"{period_label} gần nhất", PLATFORM_NAMES.get(platform, "Tất cả nền tảng")]
+    if topic_label != "Tất cả":
+        scope.append(topic_label)
+    st.caption(" · ".join(scope))
+    result = load_keyword_kols(keyword["keyword"], keyword["is_hashtag"], PERIODS[period_label],
+                               platform, TOPICS[topic_label])
     if not result["items"]:
         st.info("Chưa có KOL có sự kiện khớp với bộ lọc này.")
         return
@@ -185,7 +193,7 @@ def keyword_kol_table(rows: list[dict[str, Any]]) -> str:
     )
 
 
-def render_keywords(platform: str, period_label: str) -> dict[str, Any] | None:
+def render_keywords(platform: str, period_label: str, topic_label: str) -> dict[str, Any] | None:
     platform_label = PLATFORM_NAMES.get(platform, "Mọi nền tảng")
     st.markdown(
         '<div class="panel-heading"><h2>Từ khóa thịnh hành</h2>'
@@ -200,7 +208,7 @@ def render_keywords(platform: str, period_label: str) -> dict[str, Any] | None:
     selected_kind = {"Hashtag": "hashtag", "Từ khóa": "keyword"}.get(kind, "all")
     if term.startswith("#"):
         selected_kind = "hashtag"
-    rows = load_keywords(platform, PERIODS[period_label], term.lstrip("#"), selected_kind)
+    rows = load_keywords(platform, TOPICS[topic_label], PERIODS[period_label], term.lstrip("#"), selected_kind)
     if not rows:
         st.info("Chưa có từ khóa phù hợp.")
         return None
@@ -211,7 +219,7 @@ def render_keywords(platform: str, period_label: str) -> dict[str, Any] | None:
         with column, st.container(key=f"keyword-card-{rank}"):
             st.caption(f"Hạng {rank}")
             if st.button(keyword_name(row), key=f"related-keyword-{rank}", use_container_width=True):
-                show_keyword_kols(row, platform, period_label)
+                show_keyword_kols(row, platform, period_label, topic_label)
             st.markdown(
                 f'<div class="keyword-count"><b>{number(row["count"])}</b><small> lượt dùng</small></div>'
                 f'{platform_split(row)}', unsafe_allow_html=True,
@@ -221,7 +229,7 @@ def render_keywords(platform: str, period_label: str) -> dict[str, Any] | None:
             position, name, split, count = st.columns([0.4, 2.4, 1, 0.9], gap="small", vertical_alignment="center")
             position.caption(str(rank))
             if name.button(keyword_name(row), key=f"related-keyword-{rank}", use_container_width=True):
-                show_keyword_kols(row, platform, period_label)
+                show_keyword_kols(row, platform, period_label, topic_label)
             split.markdown(platform_split(row), unsafe_allow_html=True)
             count.markdown(f'**{number(row["count"])}**')
     return rows[0]
@@ -242,7 +250,7 @@ def show_kol(row: dict[str, Any], rank: int, visible_count: int, period_label: s
     )
 
     for stats in (
-        (("Điểm tương tác", detail["engagement_score"]), ("Điểm/phút", detail["velocity_per_min"])),
+        (("Điểm tổng", detail["engagement_score"]), ("Điểm/phút", detail["velocity_per_min"])),
         (("Người theo dõi", detail.get("followers")), (f"Sự kiện trong {period_label}", row.get("period_events"))),
     ):
         for column, (label, value) in zip(st.columns(2), stats):
@@ -341,7 +349,7 @@ def render_ranking(rows: list[dict[str, Any]], period_label: str, sort_label: st
                 )
 
 
-def render_top_kols(platform: str, search: str, period: int, sort: str) -> None:
+def render_top_kols(platform: str, topic: str, search: str, period: int, sort: str) -> None:
     expanded = st.session_state.get("top_kols_expanded", False)
     if st.button("Thu gọn" if expanded else "Xem thêm", key="toggle-top-kols"):
         expanded = not expanded
@@ -350,11 +358,11 @@ def render_top_kols(platform: str, search: str, period: int, sort: str) -> None:
         return
 
     page_size = st.selectbox("Số KOL mỗi trang", (10, 15, 50), key="top-kols-page-size")
-    query = (platform, search, period, sort, page_size)
+    query = (platform, topic, search, period, sort, page_size)
     if st.session_state.get("top_kols_query") != query:
         st.session_state.update(top_kols_query=query, top_kols_page=1)
     page = st.session_state["top_kols_page"]
-    result = load_top_kols(platform, search, period, sort, page, page_size)
+    result = load_top_kols(platform, topic, search, period, sort, page, page_size)
     if not result["total"]:
         st.info("Chưa có dữ liệu KOL phù hợp.")
         return
@@ -450,9 +458,11 @@ if PREVIEW_MODE:
     st.caption("Chế độ xem trước · Chưa có dữ liệu")
 
 with st.container(key="dashboard-filters", border=True):
-    platform_col, search_col, period_col, sort_col = st.columns([1.2, 1.6, 1, 1], gap="medium")
+    platform_col, topic_col, search_col, period_col, sort_col = st.columns([1.3, 1, 1.5, 1, 1], gap="medium")
     with platform_col:
         platform_label = st.segmented_control("Nền tảng", list(PLATFORMS), default="Tất cả")
+    with topic_col:
+        topic_label = st.selectbox("Chủ đề", list(TOPICS))
     with search_col:
         search = st.text_input("Tìm KOL", placeholder="Nhập tên hoặc ID của KOL", max_chars=100)
     with period_col:
@@ -461,16 +471,17 @@ with st.container(key="dashboard-filters", border=True):
         sort_label = st.selectbox("Sắp xếp theo", list(SORTS))
 
 platform = PLATFORMS[platform_label or "Tất cả"]
+topic = TOPICS[topic_label]
 period = PERIODS[period_label]
 summary = load_summary(platform)
-ranking = load_kols(platform, search.strip(), period, SORTS[sort_label])
+ranking = load_kols(platform, topic, search.strip(), period, SORTS[sort_label])
 rows = ranking["items"]
 
 with st.container(key="overview"):
     metrics = (
-        ("Sự kiện đã xử lý", number(summary["events"]), "Tính lũy kế"),
+        ("Sự kiện đã xử lý", number(summary["events"]), "Lũy kế theo nền tảng"),
         ("KOL trong bảng", f'{number(len(rows))}/{number(ranking["total"])}', "Hiển thị / khớp bộ lọc"),
-        ("Điểm tương tác", number(summary["engagement_score"], compact=True), "Tính lũy kế"),
+        ("Điểm tương tác", number(summary["engagement_score"], compact=True), "Lũy kế theo nền tảng"),
     )
     metric_columns = st.columns(4, gap="medium")
     for column, metric in zip(metric_columns, metrics):
@@ -482,9 +493,9 @@ with st.container(key="dashboard-panels"):
     with left, st.container(key="ranking-panel", border=True):
         render_ranking(rows, period_label, sort_label)
         if ranking["total"] > KOL_LIMIT:
-            render_top_kols(platform, search.strip(), period, SORTS[sort_label])
+            render_top_kols(platform, topic, search.strip(), period, SORTS[sort_label])
     with right, st.container(key="keywords-panel", border=True):
-        top_keyword = render_keywords(platform, period_label)
+        top_keyword = render_keywords(platform, period_label, topic_label)
 
 with metric_columns[-1]:
     metric_card(

@@ -59,6 +59,37 @@ ALTER TABLE kol.social_events
     ADD COLUMN IF NOT EXISTS author_videos      integer,
     ADD COLUMN IF NOT EXISTS author_total_views bigint;
 
+-- Classify original posts. Replies and reactions inherit from the stored post at read time,
+-- so the order in which a thread arrives does not affect its classification.
+CREATE OR REPLACE FUNCTION kol.classify_post_topics(
+    post_platform text, post_type text, category text, native_topics text[],
+    post_text text, post_tags text[], post_hashtags text[]
+) RETURNS text[]
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+AS $function$
+    SELECT CASE WHEN post_type = 'post' THEN array_remove(ARRAY[
+        CASE WHEN metadata ~* '\m(association football|football|soccer)\M'
+                  OR content ~* '\m(bóng[ ]?đá|bong[ ]?da|football|soccer|premier[ ]?league|champions[ ]?league|world[ ]?cup|v[ -]?league)\M'
+             THEN 'football' END,
+        CASE WHEN (post_platform = 'youtube' AND category = '24')
+                  OR metadata ~* '\m(entertainment|film|movies?|television|music)\M'
+                  OR content ~* '\m(giải[ ]?trí|giai[ ]?tri|entertainment|showbiz|điện[ ]?ảnh|dien[ ]?anh|phim|âm[ ]?nhạc|am[ ]?nhac|music[ ]?video|movie[ ]?trailer|celebrity|celebrities|kpop)\M'
+             THEN 'entertainment' END
+    ], NULL) ELSE '{}'::text[] END
+    FROM (
+        SELECT array_to_string(native_topics, ' ') AS metadata,
+               regexp_replace(post_text, '(https?://|www[.])[^[:space:]]+|@[[:alnum:]_.-]+', ' ', 'gi')
+                   || ' ' || array_to_string(post_tags || post_hashtags, ' ') AS content
+    ) AS signals
+$function$;
+
+-- Adding the stored column computes labels for existing events. A topic-rule change needs
+-- a migration that recomputes stored labels as well as updating the function.
+ALTER TABLE kol.social_events
+    ADD COLUMN IF NOT EXISTS topic_labels text[] GENERATED ALWAYS AS (
+        kol.classify_post_topics(platform, event_type, category_id, topics, text, tags, hashtags)
+    ) STORED;
+
 -- Per-KOL timeline (dashboard, score computation).
 CREATE INDEX IF NOT EXISTS social_events_kol_created_idx
     ON kol.social_events (kol_id, created_at DESC);
