@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh topics for KOL rankings
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/kol-topic-refresh/scripts/run_dbwriter_task.sh scripts.refresh_kol_topics
+TimeoutStartSec=5min

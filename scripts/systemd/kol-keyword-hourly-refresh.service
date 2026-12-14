@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh KOL hourly keyword counts
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/kol-keyword-refresh/scripts/run_keyword_hourly_refresh.sh
+TimeoutStartSec=20min

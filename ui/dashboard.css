@@ -393,8 +393,20 @@
   color: #fff;
 }
 .st-key-keyword-card-1 .keyword-count small,
+.st-key-keyword-card-1 .keyword-growth,
 .st-key-keyword-card-1 [data-testid="stCaptionContainer"] {
   color: #b9c5da;
+}
+.keyword-card-stats {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.keyword-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.25rem;
 }
 .keyword-count small {
   font-size: 0.76rem;
@@ -404,6 +416,12 @@
   font-size: clamp(1rem, 1.65vw, 1.5rem);
   font-weight: 700;
   letter-spacing: -0.02em;
+}
+.keyword-growth {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 .st-key-keywords-panel [class*="st-key-keyword-card-"] [data-testid="stElementContainer"],
 .st-key-keywords-panel [class*="st-key-keyword-card-"] .stButton {
@@ -441,6 +459,10 @@
   display: block;
   height: 100%;
   background: var(--youtube);
+}
+.keyword-card-stats .platform-split {
+  margin: 0;
+  width: 100%;
 }
 .st-key-keywords-panel [class*="st-key-keyword-row-"] {
   border-bottom: 1px solid var(--line);

@@ -1,0 +1,9 @@
+[Unit]
+Description=Keep the latest seven days of KOL hourly keyword details
+Requires=docker.service
+After=docker.service kol-keyword-hourly-refresh.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/kol-keyword-refresh/scripts/run_dbwriter_task.sh scripts.prune_keyword_hourly_counts --apply
+TimeoutStartSec=30min

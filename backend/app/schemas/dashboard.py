@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class PlatformSummary(BaseModel):
@@ -41,19 +41,29 @@ class KOLScore(BaseModel):
     window_score: float
     velocity_per_min: float
     top_hashtags: list[str]
+    topic_labels: list[str] = Field(default_factory=list)
     last_event_at: datetime | None = None
     updated_at: datetime
 
 
 class KOLRankingItem(KOLScore):
-    period_events: int
+    period_events: int | None = None
+    score_growth: float | None = None
+
+
+class KOLRankingSummary(BaseModel):
+    events: int
+    engagement_score: float
+    missing_baseline_kols: int
 
 
 class KOLListResponse(BaseModel):
     period_minutes: int
+    growth_period_minutes: int | None = None
     platform: str
     total: int
     items: list[KOLRankingItem]
+    summary: KOLRankingSummary | None = None
 
 
 class KOLTopPage(KOLListResponse):
@@ -86,6 +96,8 @@ class KeywordMetric(BaseModel):
     keyword: str
     is_hashtag: bool
     count: int
+    previous_count: int | None = None
+    count_growth: int | None = None
     total_count: int | None
     window_minutes: int
     velocity_per_min: float
@@ -96,8 +108,10 @@ class KeywordMetric(BaseModel):
 
 class KeywordListResponse(BaseModel):
     period_minutes: int
+    effective_period_minutes: int
     platform: str
     total: int
+    window_end: datetime | None
     items: list[KeywordMetric]
 
 
@@ -115,6 +129,7 @@ class KeywordKOLResponse(BaseModel):
     is_hashtag: bool
     period_minutes: int
     platform: str
+    window_end: datetime | None
     avatars_pending: bool
     items: list[KeywordKOL]
 

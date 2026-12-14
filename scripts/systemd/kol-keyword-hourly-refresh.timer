@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh KOL keyword counts every hour
+
+[Timer]
+OnCalendar=*-*-* *:05:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

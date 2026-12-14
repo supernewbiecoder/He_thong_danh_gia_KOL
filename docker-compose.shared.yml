@@ -96,6 +96,8 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # Distinct KOLs (summed over all partitions) before a keyword counts as trending.
       MIN_KEYWORD_KOLS: ${PROCESSOR_MIN_KEYWORD_KOLS:-2}
+      # Keep snapshots before the start of the dashboard's seven-day window.
+      HISTORY_RETENTION_DAYS: ${HISTORY_RETENTION_DAYS:-8}
     depends_on:
       db-writer:
         condition: service_started

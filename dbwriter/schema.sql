@@ -142,6 +142,9 @@ CREATE TABLE IF NOT EXISTS kol.kol_scores (
 ALTER TABLE kol.kol_scores
     ADD COLUMN IF NOT EXISTS content_snapshots jsonb NOT NULL DEFAULT '{}'::jsonb;
 
+ALTER TABLE kol.kol_scores
+    ADD COLUMN IF NOT EXISTS topic_labels text[] NOT NULL DEFAULT '{}';
+
 -- Leaderboards: all-time and trending.
 CREATE INDEX IF NOT EXISTS kol_scores_engagement_idx ON kol.kol_scores (engagement_score DESC);
 CREATE INDEX IF NOT EXISTS kol_scores_window_idx ON kol.kol_scores (window_score DESC);
@@ -159,6 +162,28 @@ CREATE TABLE IF NOT EXISTS kol.keyword_metrics (
 );
 
 CREATE INDEX IF NOT EXISTS keyword_metrics_count_idx ON kol.keyword_metrics (count DESC);
+
+-- Counts for dashboard time filters. The 'all' topic includes every matching event once.
+CREATE TABLE IF NOT EXISTS kol.keyword_hourly_counts (
+    bucket_start  timestamptz NOT NULL CHECK (bucket_start = date_trunc('hour', bucket_start, 'UTC')),
+    topic         text        NOT NULL,
+    platform      text        NOT NULL,
+    keyword       text        NOT NULL,
+    is_hashtag    boolean     NOT NULL,
+    kol_id        text        NOT NULL,
+    event_count   bigint      NOT NULL CHECK (event_count > 0),
+    PRIMARY KEY (bucket_start, topic, platform, keyword, is_hashtag, kol_id)
+);
+
+GRANT SELECT ON kol.keyword_hourly_counts TO kol_readonly;
+
+-- Marks completed buckets, including buckets with no keyword occurrences.
+CREATE TABLE IF NOT EXISTS kol.keyword_hourly_refreshes (
+    bucket_start timestamptz PRIMARY KEY CHECK (bucket_start = date_trunc('hour', bucket_start, 'UTC')),
+    refreshed_at timestamptz NOT NULL
+);
+
+GRANT SELECT ON kol.keyword_hourly_refreshes TO kol_readonly;
 
 -- Module 3 counts keywords per input partition (events are partitioned by kol_id, so no pod sees
 -- them all). One row per keyword and partition; metrics_writer.py sums them into keyword_metrics.
